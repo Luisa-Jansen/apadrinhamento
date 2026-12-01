@@ -1,0 +1,22 @@
+# Animais do abrigo que AINDA NÃO têm padrinho.
+# Um nome por linha. Linhas começando com # são ignoradas.
+# Quando um animal daqui ganhar um padrinho (novo registro), ele sai
+# automaticamente da lista cinza — basta não ter cadastro de apadrinhamento.
+Afonso
+Bidu
+Cafu
+Duque
+Fiona
+Isa
+Jade
+Luana
+Marrenta
+Pandi
+Pingo
+Poison (Malinois)
+Poker
+Ronaldinho
+Scooby
+Tadeu
+Zara
+Zuko

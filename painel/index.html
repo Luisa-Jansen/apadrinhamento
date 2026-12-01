@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Apadrinhamentos · Abrigo dos Animais Refugados</title>
+<link rel="icon" type="image/jpeg" href="logo.jpg">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app">
+  <!-- SIDEBAR / NAV -->
+  <aside class="sidebar" id="sidebar">
+    <div class="brand">
+      <img class="brand-logo-img" src="logo.jpg" alt="Abrigo dos Animais Refugados">
+      <div class="brand-txt">
+        <strong>Abrigo dos Animais Refugados</strong>
+        <small>Apadrinhamentos</small>
+      </div>
+    </div>
+    <nav class="nav">
+      <button class="nav-item active" data-view="dashboard"><span>📊</span>Dashboard</button>
+      <button class="nav-item" data-view="calendario"><span>📅</span>Calendário</button>
+      <button class="nav-item" data-view="animais"><span>🐶</span>Animais</button>
+      <button class="nav-item" data-view="agenda"><span>🤝</span>Padrinhos</button>
+      <button class="nav-item" data-view="financeiro"><span>💰</span>Financeiro</button>
+      <button class="nav-item" data-view="relatorios"><span>📈</span>Relatórios</button>
+    </nav>
+    <div class="sidebar-foot">
+      <button id="btn-novo" class="btn btn-novo btn-sm">➕ Novo apadrinhamento</button>
+      <button id="btn-export" class="btn btn-ghost btn-sm">⬇️ Exportar backup</button>
+      <button id="btn-import" class="btn btn-ghost btn-sm">⬆️ Importar backup</button>
+      <input type="file" id="file-import" accept="application/json" hidden>
+      <small id="data-meta" class="muted"></small>
+    </div>
+  </aside>
+
+  <!-- TOPBAR mobile -->
+  <header class="topbar">
+    <button id="menu-toggle" class="icon-btn" aria-label="Menu">☰</button>
+    <img class="topbar-logo" src="logo.jpg" alt="">
+    <span class="topbar-title">Animais Refugados</span>
+    <span id="topbar-month" class="muted"></span>
+  </header>
+
+  <main class="content">
+    <!-- ============ DASHBOARD ============ -->
+    <section class="view" id="view-dashboard">
+      <div class="view-head">
+        <div>
+          <h1>Visão Geral</h1>
+          <p class="muted">Indicadores de <strong id="dash-mes-label"></strong></p>
+        </div>
+        <div class="seg" id="dash-nav-mes">
+          <button class="icon-btn" data-mstep="-1">‹</button>
+          <span id="dash-mes-atual"></span>
+          <button class="icon-btn" data-mstep="1">›</button>
+        </div>
+      </div>
+
+      <div class="cards" id="dash-cards"></div>
+
+      <div class="grid-2">
+        <div class="panel">
+          <div class="panel-head"><h3>Situação dos recebimentos do mês</h3></div>
+          <div class="panel-body" id="dash-status-chart"></div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h3>Forma de pagamento</h3></div>
+          <div class="panel-body" id="dash-forma-chart"></div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="panel">
+          <div class="panel-head"><h3>Top 8 animais por arrecadação</h3></div>
+          <div class="panel-body" id="dash-top-animais"></div>
+        </div>
+        <div class="panel">
+          <div class="panel-head">
+            <h3>Pontos de atenção</h3>
+          </div>
+          <div class="panel-body" id="dash-alertas"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ CALENDÁRIO ============ -->
+    <section class="view hidden" id="view-calendario">
+      <div class="view-head">
+        <div><h1>Calendário de Pagamentos</h1>
+          <p class="muted">Dia habitual de cada padrinho. Clique num dia para ver os detalhes.</p></div>
+        <div class="seg">
+          <button class="icon-btn" id="cal-prev">‹</button>
+          <span id="cal-title"></span>
+          <button class="icon-btn" id="cal-next">›</button>
+          <button class="btn btn-sm btn-ghost" id="cal-hoje">Hoje</button>
+        </div>
+      </div>
+      <div class="chips" id="cal-filtros">
+        <button class="chip active" data-filtro="todos">Todos</button>
+        <button class="chip" data-filtro="hoje">Hoje</button>
+        <button class="chip" data-filtro="7dias">Próximos 7 dias</button>
+        <button class="chip" data-filtro="resto">Restante do mês</button>
+        <button class="chip" data-filtro="atrasado">Atrasados</button>
+        <button class="chip" data-filtro="pix">PIX</button>
+        <button class="chip" data-filtro="cartao">Cartão</button>
+      </div>
+      <div class="cal-wrap">
+        <div class="cal-grid" id="cal-grid"></div>
+      </div>
+      <div class="panel" id="cal-detalhe-panel">
+        <div class="panel-head"><h3 id="cal-detalhe-titulo">Selecione um dia</h3></div>
+        <div class="panel-body" id="cal-detalhe"></div>
+      </div>
+    </section>
+
+    <!-- ============ ANIMAIS ============ -->
+    <section class="view hidden" id="view-animais">
+      <div class="view-head">
+        <div><h1>Painel por Animal</h1>
+          <p class="muted">Ficha financeira de cada animal e rankings.</p></div>
+        <input type="search" id="animal-search" class="input" placeholder="🔍 Buscar animal...">
+      </div>
+      <div class="grid-3" id="rankings"></div>
+      <div class="panel">
+        <div class="panel-head">
+          <h3>Todos os animais</h3>
+          <div class="seg-sm">
+            <label>Ordenar:</label>
+            <select id="animal-sort" class="input input-sm">
+              <option value="arrec-desc">Maior arrecadação</option>
+              <option value="arrec-asc">Menor arrecadação</option>
+              <option value="padr-desc">Mais padrinhos</option>
+              <option value="padr-asc">Menos padrinhos</option>
+              <option value="nome">Nome (A-Z)</option>
+            </select>
+          </div>
+        </div>
+        <div class="panel-body"><div class="animal-grid" id="animal-grid"></div></div>
+      </div>
+    </section>
+
+    <!-- ============ AGENDA ============ -->
+    <section class="view hidden" id="view-agenda">
+      <div class="view-head">
+        <div><h1>Padrinhos</h1>
+          <p class="muted">Contatos dos padrinhos — toque no <strong>WhatsApp</strong> para falar direto. Dados só neste computador.</p></div>
+        <input type="search" id="agenda-search" class="input" placeholder="🔍 Buscar padrinho, telefone ou animal...">
+      </div>
+      <div class="chips" id="agenda-filtros">
+        <button class="chip active" data-filtro="todos">Todos</button>
+        <button class="chip" data-filtro="ativos">Só ativos</button>
+        <button class="chip" data-filtro="whats">Com WhatsApp</button>
+        <button class="chip" data-filtro="semtel">Sem telefone</button>
+        <div class="seg-sm" style="margin-left:auto">
+          <div class="layout-toggle" id="agenda-layout">
+            <button class="lt-btn active" data-layout="cards" title="Ver em cards">▦ Cards</button>
+            <button class="lt-btn" data-layout="lista" title="Ver em lista">☰ Lista</button>
+          </div>
+          <label>Ordenar:</label>
+          <select id="agenda-sort" class="input input-sm">
+            <option value="nome">Nome (A-Z)</option>
+            <option value="antigos">Padrinho há mais tempo</option>
+            <option value="recentes">Padrinho mais recente</option>
+          </select>
+        </div>
+      </div>
+      <p class="muted" id="agenda-count" style="margin:4px 0 12px"></p>
+      <div class="agenda-grid" id="agenda-grid"></div>
+    </section>
+
+    <!-- ============ FINANCEIRO ============ -->
+    <section class="view hidden" id="view-financeiro">
+      <div class="view-head">
+        <div><h1>Controle Financeiro</h1>
+          <p class="muted">Atualize o status e registre a data efetiva de cada recebimento.</p></div>
+        <div class="seg">
+          <button class="icon-btn" id="fin-prev">‹</button>
+          <span id="fin-title"></span>
+          <button class="icon-btn" id="fin-next">›</button>
+        </div>
+      </div>
+      <div class="cards cards-sm" id="fin-resumo"></div>
+      <div class="chips" id="fin-filtros">
+        <button class="chip active" data-status="todos">Todos</button>
+        <button class="chip" data-status="Previsto">Previsto</button>
+        <button class="chip" data-status="Recebido">Recebido</button>
+        <button class="chip" data-status="Pendente">Pendente</button>
+        <button class="chip" data-status="Atrasado">Atrasado</button>
+        <input type="search" id="fin-search" class="input input-sm" placeholder="🔍 padrinho ou animal...">
+      </div>
+      <div class="panel">
+        <div class="table-wrap">
+          <table class="table" id="fin-table">
+            <thead><tr>
+              <th>Padrinho</th><th>Animal</th><th class="num">Valor</th>
+              <th>Dia prev.</th><th>Data efetiva</th><th>Forma</th><th>Status</th><th>Ativo</th>
+            </tr></thead>
+            <tbody id="fin-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ RELATÓRIOS ============ -->
+    <section class="view hidden" id="view-relatorios">
+      <div class="view-head">
+        <div><h1>Relatórios e Indicadores</h1>
+          <p class="muted">Arrecadação estimada vs. recebida, evolução e comparativos.</p></div>
+      </div>
+      <div class="chips" id="rel-filtros">
+        <label>Animal:</label>
+        <select id="rel-animal" class="input input-sm"><option value="">Todos os animais</option></select>
+        <label>Ano cadastro:</label>
+        <select id="rel-ano" class="input input-sm"><option value="">Todos</option></select>
+      </div>
+      <div class="cards cards-sm" id="rel-cards"></div>
+      <div class="grid-2">
+        <div class="panel">
+          <div class="panel-head"><h3>Evolução — recebido por mês</h3></div>
+          <div class="panel-body" id="rel-evolucao"></div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h3>PIX × Cartão (arrecadação estimada)</h3></div>
+          <div class="panel-body" id="rel-formas"></div>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><h3>Arrecadação por animal (estimada)</h3></div>
+        <div class="panel-body" id="rel-por-animal"></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- MODAL animal -->
+<div class="modal-backdrop hidden" id="modal-backdrop">
+  <div class="modal" id="modal"><div id="modal-content"></div></div>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

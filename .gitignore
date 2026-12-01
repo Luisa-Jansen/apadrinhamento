@@ -1,0 +1,24 @@
+# --- Sistema operacional ---
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+.DS_Store
+
+# --- Python ---
+__pycache__/
+*.pyc
+.venv/
+venv/
+env/
+
+# --- Node / Wrangler ---
+node_modules/
+.wrangler/
+.dev.vars
+
+# --- Editores ---
+.vscode/
+.idea/
+
+# --- Temporarios do Excel ---
+~$*.xlsx
