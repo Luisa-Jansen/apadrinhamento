@@ -13,7 +13,7 @@ function loadStore() {
   try { const s = JSON.parse(localStorage.getItem(LS_KEY)); if (s && s.records) return s; } catch (e) {}
   return { version: 1, records: {} };
 }
-function saveStore() { localStorage.setItem(LS_KEY, JSON.stringify(store)); scheduleSync(); }
+function saveStore() { invalidarNomeMap(); localStorage.setItem(LS_KEY, JSON.stringify(store)); scheduleSync(); }
 function rec(id) { return store.records[id] || (store.records[id] = { ativo: true, diaConf: null, pay: {} }); }
 function recRead(id) { return store.records[id] || { ativo: true, diaConf: null, pay: {} }; }
 /* estado por padrinho (chaveado por padrinhoKey) — ex.: "sem retorno" de contato */
@@ -41,8 +41,15 @@ function resolveAnimalKey(key){
 function mesmoAnimal(a, b){ return resolveAnimalKey(a) === resolveAnimalKey(b); }
 
 /* Mapa chaveOficial -> melhor nome de exibicao. NAO chama aggAnimais
-   (evita recursao com nomeAnimal/knownAnimals). */
+   (evita recursao com nomeAnimal/knownAnimals).
+   O mapa e caro de montar (varre REGS, SEM_PAD, extras e rateios) e e
+   consultado muitas vezes por render (via nomeAnimal). Guardamos o
+   resultado em cache e invalidamos sempre que os dados mudam
+   (saveStore / mergeNovos). Ninguem muta o objeto retornado — so le. */
+let _nomeMapCache = null;
+function invalidarNomeMap(){ _nomeMapCache = null; }
 function animalNomeMap(){
+  if (_nomeMapCache) return _nomeMapCache;
   const m = {};
   const consider = (key, nome) => {
     if (!key) return;
@@ -56,6 +63,7 @@ function animalNomeMap(){
   Object.values(store.records || {}).forEach(o => (o.rateio || []).forEach(it => consider(it.animalKey, it.nome)));
   // nomes oficiais escolhidos tem prioridade absoluta
   Object.keys(store.animalNomes || {}).forEach(k => { m[resolveAnimalKey(k)] = store.animalNomes[k]; });
+  _nomeMapCache = m;
   return m;
 }
 
@@ -544,13 +552,14 @@ function renderDashboard() {
     `<div class="kpi ${c[4]}"><div class="kpi-label">${c[0]} ${c[1]}</div>
      <div class="kpi-value">${c[2]}</div><div class="kpi-sub">${c[3]}</div></div>`).join("");
 
-  // status chart (barras)
-  const prevRestante = previsto - recebido - atrasado;
+  // status chart (barras) — as 3 fatias somam o Previsto do mês.
+  // "A vencer" + "Atrasado" = Pendente (o Atrasado é detalhe, não soma extra).
+  const aVencer = previsto - recebido - atrasado;   // pendente ainda não vencido
   $("#dash-status-chart").innerHTML = barsHTML([
     ["Recebido", recebido, STATUS_COLOR.Recebido],
-    ["Previsto/Pendente", Math.max(prevRestante,0), STATUS_COLOR.Previsto],
+    ["A vencer", Math.max(aVencer,0), STATUS_COLOR.Previsto],
     ["Atrasado", atrasado, STATUS_COLOR.Atrasado],
-  ], v=>money(v)) + `<p class="muted" style="margin-top:12px">Previsto total no mês: <strong>${money(previsto)}</strong></p>`;
+  ], v=>money(v)) + `<p class="muted" style="margin-top:12px">As fatias somam o previsto do mês · <strong>Pendente = A vencer + Atrasado</strong> (o atrasado é parte do pendente).</p>`;
 
   // forma chart (donut)
   const fmap = {};
@@ -1009,7 +1018,6 @@ function aggPadrinhos() {
       a.valor += pc.valor||0;
     }));
     p.animais = Object.values(am).sort((a,b)=>b.valor-a.valor);
-    p.nAnimais = p.vinc.ativos.length;
   });
   return Object.values(map);
 }
@@ -1037,6 +1045,7 @@ function renderAgenda() {
   $$("#agenda-layout .lt-btn").forEach(x=>x.classList.toggle("active", x.dataset.layout===agendaLayout));
   const q = $("#agenda-search").value.trim().toLowerCase();
   let list = aggPadrinhos();
+  const total = list.length;        // total de padrinhos antes dos filtros (reaproveita a agregação)
 
   // filtros
   list = list.filter(p => {
@@ -1058,7 +1067,6 @@ function renderAgenda() {
   };
   list.sort(sorters[sort] || sorters.nome);
 
-  const total = aggPadrinhos().length;
   $("#agenda-count").textContent =
     `${list.length} de ${total} padrinho(s)` + (q||agendaFiltro!=="todos" ? " (filtrado)" : "");
 
@@ -1357,16 +1365,22 @@ function renderFinanceiro() {
   const q = $("#fin-search").value.trim().toLowerCase();
 
   // resumo
+  // Regra única (igual ao Dashboard):
+  //   Previsto = total com vencimento no mês · Recebido = efetivamente recebido
+  //   Pendente = Previsto − Recebido (inclui atrasados)
+  //   Atrasado = parte do Pendente já vencida (detalhe, não soma de novo)
   const ativos = activeRegs().filter(r=>r.valor!=null);
-  let prev=0, recv=0, pend=0, atr=0;
+  let prev=0, recv=0, atr=0;
   ativos.forEach(r=>{ const v=valorAtivoDe(r); prev+=v; const st=statusOf(r,ym);
-    if(st==="Recebido")recv+=v; else if(st==="Atrasado")atr+=v; else pend+=v; });
+    if(st==="Recebido")recv+=v; else if(st==="Atrasado")atr+=v; });
+  const pend = prev - recv;                       // pendente inclui os atrasados
   const pct = prev? Math.round(recv/prev*100):0;
   $("#fin-resumo").innerHTML = [
     ["Previsto",money(prev),"k-previsto"],["Recebido",money(recv),"k-recebido"],
     ["Pendente",money(pend),"k-pendente"],["Atrasado",money(atr),"k-atrasado"],
     ["% Recebido",pct+"%",""],
-  ].map(c=>`<div class="kpi ${c[2]}"><div class="kpi-label">${c[0]}</div><div class="kpi-value" style="font-size:1.3rem">${c[1]}</div></div>`).join("");
+  ].map(c=>`<div class="kpi ${c[2]}"><div class="kpi-label">${c[0]}</div><div class="kpi-value" style="font-size:1.3rem">${c[1]}</div></div>`).join("") +
+    `<p class="muted" style="grid-column:1/-1;margin:2px 2px 0;font-size:.8rem">Pendente = Previsto − Recebido (inclui os atrasados). Atrasado é a parte já vencida, não é somado de novo.</p>`;
 
   // linhas (inclui inativos no fim, acinzentados? mostramos só ativos + os que batem busca)
   let rows = REGS.filter(r => {
@@ -1564,6 +1578,7 @@ function mergeNovos(){
   for (let i = REGS.length - 1; i >= 0; i--) { if (REGS[i]._novo) REGS.splice(i, 1); }
   const existentes = new Set(REGS.map(r=>r.id));
   store.novos.forEach(n => { if(!existentes.has(n.id)){ n._novo = true; REGS.push(n); } });
+  invalidarNomeMap();   // REGS mudou -> o mapa de nomes precisa ser refeito
 }
 
 /* Normaliza telefone brasileiro p/ link wa.me (espelha parse_tel do etl.py). */
