@@ -29,6 +29,8 @@ então **não os compartilhe** publicamente (use só no PC do abrigo).
 2. **Calendário** — quem paga em cada dia, com filtros (hoje, 7 dias, atrasados, PIX, cartão) e destaque do dia atual.
 3. **Animais** — ficha de cada animal, padrinhos, arrecadação e rankings (mais padrinhos, maior/menor arrecadação).
 4. **Padrinhos** — contatos dos padrinhos: **telefone com botão de WhatsApp** (abre a conversa já no `wa.me`), desde quando é padrinho, nascimento, CPF mascarado e os animais que apadrinha. Busca, filtros (ativos, com WhatsApp, sem telefone) e alternância entre **Cards** e **Lista** (sua escolha fica salva).
+   - **Animais apadrinhados** — cada padrinho mostra os **apadrinhamentos ativos** e um **histórico** (seção expansível). Use **➕ Adicionar animal** para vincular um ou mais animais (sem duplicar os que já são ativos) e **Encerrar** para encerrar um vínculo escolhendo o motivo (**adotado, faleceu, saiu do abrigo ou outro**). Ao encerrar, o animal vai para o histórico com a **data** e o **motivo**; os **pagamentos registrados são preservados** e o cadastro do animal/padrinho **não é apagado**. Encerrar o apadrinhamento **não** tira o animal do abrigo — isso continua sendo feito na aba **Animais**. Tudo é reversível (**↩ Reativar** no histórico).
+   > Para encerrar os animais de um apadrinhamento de **vários animais num valor só** (ex.: *“Lorena e o Russo”*) separadamente, primeiro use a aba **Revisão** para dividi-lo — depois cada animal pode ser encerrado com seu próprio motivo.
 5. **Financeiro** — tabela editável: marque **Recebido/Pendente/Atrasado**, registre a data efetiva e ative/inative apadrinhamentos.
 6. **Relatórios** — estimado × recebido, evolução mensal, PIX × cartão e arrecadação por animal, com filtros.
 
