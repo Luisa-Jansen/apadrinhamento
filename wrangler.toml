@@ -1,0 +1,13 @@
+# Configuracao do Cloudflare Pages (projeto "apadrinhamento").
+# O painel (pasta painel/) e publicado como site estatico + Function unica
+# (painel/_worker.js), que agora tambem expoe a API /api/estado ligada ao D1.
+name = "apadrinhamento"
+pages_build_output_dir = "painel"
+compatibility_date = "2024-11-01"
+
+# Banco D1 com o estado compartilhado entre os voluntarios.
+# Dentro do _worker.js fica acessivel como env.DB
+[[d1_databases]]
+binding = "DB"
+database_name = "apadrinhamento-db"
+database_id = "d609a8e7-3385-42fb-8b43-f7769e1ef46d"

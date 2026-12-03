@@ -20,7 +20,8 @@ if ($AtualizarDados) {
 }
 
 Write-Host "`n[2/2] Publicando no Cloudflare Pages..." -ForegroundColor Cyan
-wrangler pages deploy painel --project-name=apadrinhamento --branch=main --commit-dirty=true
+# A pasta (painel) e o banco D1 vem do wrangler.toml, por isso nao passamos a pasta aqui.
+wrangler pages deploy --project-name=apadrinhamento --branch=main --commit-dirty=true
 
 Write-Host "`n==================================================" -ForegroundColor Green
 Write-Host " PRONTO! Site atualizado:" -ForegroundColor Green

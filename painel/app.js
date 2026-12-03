@@ -13,12 +13,176 @@ function loadStore() {
   try { const s = JSON.parse(localStorage.getItem(LS_KEY)); if (s && s.records) return s; } catch (e) {}
   return { version: 1, records: {} };
 }
-function saveStore() { localStorage.setItem(LS_KEY, JSON.stringify(store)); }
+function saveStore() { localStorage.setItem(LS_KEY, JSON.stringify(store)); scheduleSync(); }
 function rec(id) { return store.records[id] || (store.records[id] = { ativo: true, diaConf: null, pay: {} }); }
 function recRead(id) { return store.records[id] || { ativo: true, diaConf: null, pay: {} }; }
 /* estado por padrinho (chaveado por padrinhoKey) — ex.: "sem retorno" de contato */
 function padRec(key) { if (!store.padrinhos) store.padrinhos = {}; return store.padrinhos[key] || (store.padrinhos[key] = {}); }
 function padRead(key) { return (store.padrinhos && store.padrinhos[key]) || {}; }
+
+/* ============================================================
+   SINCRONIZACAO COM O SERVIDOR (Cloudflare D1, via /api/estado)
+   Guarda o "store" no banco para que todos os voluntarios vejam e
+   salvem no mesmo lugar. Salva automatico (debounce) e, a cada 15s,
+   busca mudancas de outros. A mesclagem por registro/chave evita que
+   dois voluntarios editando coisas diferentes se sobrescrevam.
+   ============================================================ */
+const API_ESTADO = "/api/estado";
+let baseVersao = -1;          // versao do estado que temos (-1 = ainda nao sincronizado)
+let snapshot = null;          // copia do store no ultimo envio (base para o diff)
+let syncPendente = false;     // ha mudancas locais ainda nao enviadas
+let syncEnviando = false;     // um PUT esta em andamento
+let syncTimer = null;
+const clone = o => JSON.parse(JSON.stringify(o || {}));
+
+function setSyncStatus(txt, cls){
+  const el = document.getElementById("sync-meta");
+  if (el){ el.textContent = txt; el.className = "sync-tag sync-" + (cls || ""); }
+}
+function storeVazio(s){
+  if (!s) return true;
+  const semMapa = o => !o || Object.keys(o).length === 0;
+  return semMapa(s.records) && semMapa(s.padrinhos)
+    && !(s.novos||[]).length && !(s.animaisExtra||[]).length && !(s.animaisOcultos||[]).length;
+}
+
+/* Monta o patch (so o que mudou desde o ultimo envio) comparando store x snapshot. */
+function montarPatch(){
+  const snap = snapshot || {};
+  const patch = {};
+  for (const campo of ["records","padrinhos"]){
+    const cur = store[campo] || {}, old = snap[campo] || {};
+    const diff = {};
+    new Set([...Object.keys(cur), ...Object.keys(old)]).forEach(k=>{
+      const a = cur[k], b = old[k];
+      if (a === undefined && b !== undefined) diff[k] = null;          // apagado
+      else if (JSON.stringify(a) !== JSON.stringify(b)) diff[k] = a;   // novo/alterado
+    });
+    if (Object.keys(diff).length) patch[campo] = diff;
+  }
+  (function(){ // novos (lista por id)
+    const cur = store.novos || [], old = snap.novos || [];
+    const oldMap = new Map(old.map(n=>[n.id,n])), curMap = new Map(cur.map(n=>[n.id,n]));
+    const ups = [], rem = [];
+    curMap.forEach((n,id)=>{ if(JSON.stringify(n)!==JSON.stringify(oldMap.get(id))) ups.push(n); });
+    oldMap.forEach((_,id)=>{ if(!curMap.has(id)) rem.push(id); });
+    if (ups.length) patch.novosUpsert = ups;
+    if (rem.length) patch.novosRemovidos = rem;
+  })();
+  (function(){ // animaisExtra (lista por key)
+    const cur = store.animaisExtra || [], old = snap.animaisExtra || [];
+    const oldMap = new Map(old.map(a=>[a.key,a])), curMap = new Map(cur.map(a=>[a.key,a]));
+    const ups = [], rem = [];
+    curMap.forEach((a,k)=>{ if(JSON.stringify(a)!==JSON.stringify(oldMap.get(k))) ups.push(a); });
+    oldMap.forEach((_,k)=>{ if(!curMap.has(k)) rem.push(k); });
+    if (ups.length) patch.animaisExtraUpsert = ups;
+    if (rem.length) patch.animaisExtraRemovidos = rem;
+  })();
+  (function(){ // animaisOcultos (conjunto de keys)
+    const cur = new Set(store.animaisOcultos || []), old = new Set(snap.animaisOcultos || []);
+    const add = [...cur].filter(k=>!old.has(k)), rem = [...old].filter(k=>!cur.has(k));
+    if (add.length) patch.animaisOcultosAdd = add;
+    if (rem.length) patch.animaisOcultosRem = rem;
+  })();
+  if ((store.nextId||0) !== (snap.nextId||0)) patch.nextId = store.nextId || 0;
+  return patch;
+}
+const patchVazio = p => !p || Object.keys(p).length === 0;
+
+/* Adota o estado do servidor como verdade (usado na carga e no polling). */
+function adotarServidor(dados, versao){
+  store = (dados && typeof dados === "object") ? dados : { version:1, records:{} };
+  if (!store.records) store.records = {};
+  baseVersao = versao;
+  snapshot = clone(store);
+  localStorage.setItem(LS_KEY, JSON.stringify(store));   // cache offline
+  mergeNovos();
+  rerenderAtual();
+}
+function rerenderAtual(){
+  const nav = document.querySelector(".nav-item.active");
+  render(nav ? nav.dataset.view : "dashboard");
+}
+
+function scheduleSync(){
+  syncPendente = true;
+  setSyncStatus("Salvando…","saving");
+  if (syncTimer) clearTimeout(syncTimer);
+  syncTimer = setTimeout(syncNow, 600);
+}
+
+async function syncNow(){
+  if (syncEnviando) return;                 // ja tem envio em curso; roda de novo depois
+  const enviado = clone(store);             // o que estamos enviando (base do proximo diff)
+  const patchAntes = snapshot; snapshot = snapshot || {};
+  const patch = montarPatch();
+  snapshot = patchAntes;                    // so usamos snapshot p/ diff; restaura
+  if (patchVazio(patch)){ syncPendente = false; setSyncStatus("Tudo salvo ✓","ok"); return; }
+  syncEnviando = true;
+  try {
+    const resp = await fetch(API_ESTADO, {
+      method:"PUT",
+      headers:{ "Content-Type":"application/json" },
+      body: JSON.stringify({ base: baseVersao, patch }),
+    });
+    if (!resp.ok) throw new Error("HTTP "+resp.status);
+    const { versao } = await resp.json();
+    baseVersao = versao;
+    snapshot = enviado;                     // diffs futuros comparam com o ja enviado
+    const resta = !patchVazio(montarPatch());  // edicoes feitas durante o envio?
+    syncPendente = resta;
+    setSyncStatus(resta ? "Salvando…" : "Tudo salvo ✓", resta ? "saving" : "ok");
+  } catch (e){
+    setSyncStatus("Offline — salvo neste PC","offline");
+    // mantem syncPendente; tenta de novo no proximo ciclo
+  } finally {
+    syncEnviando = false;
+    if (syncPendente){ if (syncTimer) clearTimeout(syncTimer); syncTimer = setTimeout(syncNow, 1500); }
+  }
+}
+
+/* Busca periodica p/ ver mudancas de outros voluntarios. */
+async function pollServidor(){
+  if (syncPendente || syncEnviando) return;   // temos edicoes locais; o sync cuida
+  try {
+    const resp = await fetch(API_ESTADO, { headers:{ "Cache-Control":"no-cache" } });
+    if (!resp.ok) return;
+    const { versao, dados } = await resp.json();
+    if (versao !== baseVersao) adotarServidor(dados, versao);
+    setSyncStatus("Tudo salvo ✓","ok");
+  } catch(e){ /* offline: ignora */ }
+}
+
+/* Carga inicial: le o estado do servidor (ou usa o local se estiver offline). */
+async function bootstrapSync(){
+  const localTem = !storeVazio(store);   // store ja veio do localStorage (loadStore)
+  let online = false;
+  try {
+    const resp = await fetch(API_ESTADO, { headers:{ "Cache-Control":"no-cache" } });
+    if (resp.ok){
+      const { versao, dados } = await resp.json();
+      online = true;
+      if (storeVazio(dados) && localTem){
+        // 1a vez: servidor vazio e ja temos dados neste PC -> sobe o local
+        baseVersao = versao; snapshot = {}; syncPendente = true;
+        localStorage.setItem(LS_KEY, JSON.stringify(store));
+        setSyncStatus("Enviando dados deste PC…","saving");
+      } else {
+        store = (dados && typeof dados === "object") ? dados : store;
+        if (!store.records) store.records = {};
+        baseVersao = versao; snapshot = clone(store);
+        localStorage.setItem(LS_KEY, JSON.stringify(store));
+        setSyncStatus("Tudo salvo ✓","ok");
+      }
+    }
+  } catch(e){ /* offline */ }
+  if (!online){
+    setSyncStatus("Offline — usando dados deste PC","offline");
+    snapshot = {}; baseVersao = -1; if (localTem) syncPendente = true;
+  }
+  setInterval(pollServidor, 15000);
+  if (syncPendente) scheduleSync();          // sobe o que estava local
+}
 
 /* ---------- Helpers ---------- */
 const BRL = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
@@ -1016,8 +1180,11 @@ $("#file-import").addEventListener("change", e=>{
   rd.onload = () => {
     try { const s=JSON.parse(rd.result);
       if(!s.records) throw 0;
-      store=s; saveStore(); toast("Backup importado");
-      setTimeout(()=>location.reload(), 500);   // recarrega p/ remesclar cadastros
+      store=s;
+      localStorage.setItem(LS_KEY, JSON.stringify(store));
+      snapshot = {};                 // tudo e considerado "mudado" -> sobe tudo
+      toast("Backup importado — enviando…");
+      syncNow().finally(()=> setTimeout(()=>location.reload(), 600)); // remescla cadastros
     } catch(err){ toast("Arquivo inválido"); }
   };
   rd.readAsText(f); e.target.value="";
@@ -1027,8 +1194,11 @@ $("#file-import").addEventListener("change", e=>{
    NOVO APADRINHAMENTO (cadastro pelo painel)
    ============================================================ */
 function mergeNovos(){
-  // garante estrutura e injeta os cadastros manuais no conjunto de trabalho
+  // garante estrutura e injeta os cadastros manuais no conjunto de trabalho.
+  // idempotente: ao adotar um novo estado do servidor, remove os _novo antigos
+  // e reinjeta a partir do store atual.
   if (!Array.isArray(store.novos)) store.novos = [];
+  for (let i = REGS.length - 1; i >= 0; i--) { if (REGS[i]._novo) REGS.splice(i, 1); }
   const existentes = new Set(REGS.map(r=>r.id));
   store.novos.forEach(n => { if(!existentes.has(n.id)){ n._novo = true; REGS.push(n); } });
 }
@@ -1154,9 +1324,14 @@ function excluirNovo(id){
 $("#btn-novo").addEventListener("click", openNovoModal);
 
 /* ---------- Init ---------- */
-mergeNovos();
 const m = DATA.meta || {};
-$("#data-meta").textContent = `${m.totalRegistros||REGS.length} registros · dados locais neste PC`;
+$("#data-meta").textContent = `${m.totalRegistros||REGS.length} registros`;
 initRelFiltros();
-renderDashboard();
+// Carrega o estado compartilhado do servidor (D1) e depois renderiza.
+// Em caso de offline, cai para os dados locais deste PC.
+(async () => {
+  await bootstrapSync();
+  mergeNovos();
+  renderDashboard();
+})();
 })();

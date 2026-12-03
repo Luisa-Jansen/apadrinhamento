@@ -303,3 +303,11 @@ button{font-family:inherit;cursor:pointer}
   .view-head{align-items:flex-start}
 }
 @media(max-width:520px){.cards{grid-template-columns:1fr}}
+
+/* ---- Indicador de sincronizacao com o servidor (D1) ---- */
+.sync-tag{display:inline-flex;align-items:center;gap:6px;font-size:12px;margin-top:4px;
+  padding:2px 8px;border-radius:999px;font-weight:600;line-height:1.6}
+.sync-tag::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor;flex:0 0 auto}
+.sync-ok{color:#2e9e5b;background:rgba(46,158,91,.12)}
+.sync-saving{color:#d79a16;background:rgba(215,154,22,.14)}
+.sync-offline{color:#d9534f;background:rgba(217,83,79,.12)}

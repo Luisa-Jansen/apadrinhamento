@@ -17,8 +17,8 @@ wrangler login
 wrangler whoami
 
 Write-Host "`n[3/3] Publicando o painel no Cloudflare Pages..." -ForegroundColor Cyan
-# Publica SO a pasta painel/ (o site). Na 1a vez, cria o projeto.
-wrangler pages deploy painel --project-name=apadrinhamento
+# Publica o site (pasta painel/) + API do D1. A pasta e o banco vem do wrangler.toml.
+wrangler pages deploy --project-name=apadrinhamento --commit-dirty=true
 
 Write-Host "`n==================================================" -ForegroundColor Green
 Write-Host " PRONTO! O site foi publicado." -ForegroundColor Green
