@@ -167,6 +167,9 @@ button{font-family:inherit;cursor:pointer}
 .slider::before{content:"";position:absolute;height:16px;width:16px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.2s}
 .switch input:checked+.slider{background:var(--recebido)}
 .switch input:checked+.slider::before{transform:translateX(18px)}
+.switch.switch-xs{width:34px;height:19px}
+.switch-xs .slider::before{height:13px;width:13px}
+.switch-xs input:checked+.slider::before{transform:translateX(15px)}
 
 /* ---- Rankings / animal cards ---- */
 .rank-card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:16px}
@@ -222,6 +225,8 @@ button{font-family:inherit;cursor:pointer}
 
 /* ---- Tag revisão ---- */
 .tag-rev{font-size:.64rem;background:var(--accent-soft);color:#9a5a12;border:1px solid #f0cda0;border-radius:6px;padding:1px 5px;font-weight:700;cursor:help}
+/* ---- Tag "sem retorno" (contribuição não contabilizada) ---- */
+.tag-semret{font-size:.62rem;background:var(--atrasado-soft);color:var(--atrasado);border:1px solid var(--atrasado);border-radius:6px;padding:1px 6px;font-weight:700;vertical-align:middle;cursor:help}
 
 /* ---- Toast ---- */
 .toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:11px 20px;border-radius:12px;font-size:.88rem;z-index:80;box-shadow:var(--shadow-lg)}
@@ -234,10 +239,18 @@ button{font-family:inherit;cursor:pointer}
 .agenda-card{border:1px solid var(--line);border-radius:14px;padding:15px 16px;background:var(--surface);display:flex;flex-direction:column;gap:9px;transition:.14s}
 .agenda-card:hover{box-shadow:var(--shadow);border-color:#dcd6ca}
 .agenda-card.inativo{background:var(--surface-2);opacity:.82}
+.agenda-card.sem-retorno{border-color:var(--atrasado);box-shadow:inset 3px 0 0 var(--atrasado)}
 .ag-top{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
 .ag-name{font-weight:700;font-size:1.05rem;line-height:1.2}
 .ag-badge{font-size:.68rem;font-weight:700;padding:3px 8px;border-radius:999px;white-space:nowrap;background:#eee7db;color:var(--ink-soft)}
 .ag-badge.ativo{background:var(--recebido-soft);color:var(--recebido)}
+.ag-badge.retorno{display:inline-block;margin-left:6px;background:var(--atrasado-soft);color:var(--atrasado);vertical-align:middle}
+/* botão "sem retorno" */
+.ag-actions{display:flex;justify-content:flex-end;border-top:1px solid var(--line);padding-top:9px;margin-top:1px}
+.retorno-btn{border:1px solid var(--line);background:var(--surface);color:var(--ink-soft);border-radius:999px;padding:6px 12px;font-size:.78rem;font-weight:600;transition:.14s}
+.retorno-btn:hover{border-color:var(--atrasado);color:var(--atrasado)}
+.retorno-btn.on{background:var(--atrasado-soft);border-color:var(--atrasado);color:var(--atrasado)}
+.retorno-btn-sm{padding:3px 9px;font-size:.72rem;margin-top:4px}
 .ag-desde{font-size:.82rem;color:var(--ink-soft)}
 .ag-desde strong{color:var(--ink)}
 .ag-contato{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
@@ -248,8 +261,15 @@ button{font-family:inherit;cursor:pointer}
 .tel-plain{font-size:.85rem;color:var(--ink-soft);font-weight:600}
 .ag-meta{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:.8rem;color:var(--ink-soft)}
 .ag-meta .dot{opacity:.5}
-.ag-animais{display:flex;flex-wrap:wrap;gap:6px;border-top:1px solid var(--line);padding-top:9px;margin-top:2px}
-.ag-animal{font-size:.78rem;background:var(--primary-soft);color:var(--primary-dark);padding:3px 9px;border-radius:999px;font-weight:600}
+.ag-animais{display:flex;flex-direction:column;gap:2px;border-top:1px solid var(--line);padding-top:7px;margin-top:2px}
+.ag-apad{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:4px 0}
+.ag-apad+.ag-apad{border-top:1px dashed var(--line)}
+.ag-apad-info{font-size:.8rem;color:var(--primary-dark);font-weight:600}
+.ag-apad.off .ag-apad-info{opacity:.45;text-decoration:line-through}
+/* apadrinhamentos na lista */
+.al-apad{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:3px 0}
+.al-apad+.al-apad{border-top:1px dashed var(--line)}
+.al-apad.off span{opacity:.45;text-decoration:line-through}
 /* alternador de layout cards/lista */
 .layout-toggle{display:inline-flex;border:1px solid var(--line);border-radius:9px;overflow:hidden;background:var(--surface)}
 .lt-btn{background:transparent;border:0;padding:6px 11px;font-size:.82rem;color:var(--ink-soft);font-weight:600}

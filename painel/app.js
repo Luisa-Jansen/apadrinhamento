@@ -641,9 +641,12 @@ function aggPadrinhos() {
     p.regs.push(r);
   });
   Object.values(map).forEach(p => {
+    p.semRetorno = padRead(p.key).semRetorno === true;
     p.ativos = p.regs.filter(isAtivo);
-    p.temAtivo = p.ativos.length > 0;
-    p.totalMes = p.ativos.reduce((s,r)=>s+(r.valor||0),0);
+    // "sem retorno" = contribuição incerta: não entra na conta (igual inativo)
+    const contavel = p.semRetorno ? [] : p.ativos;
+    p.temAtivo = contavel.length > 0;
+    p.totalMes = contavel.reduce((s,r)=>s+(r.valor||0),0);
   });
   return Object.values(map);
 }
@@ -700,6 +703,18 @@ function renderAgenda() {
   grid.className = agendaLayout === "lista" ? "agenda-list" : "agenda-grid";
   if (!list.length){ grid.innerHTML = emptyState("Nenhum padrinho encontrado com esse filtro."); return; }
   grid.innerHTML = agendaLayout === "lista" ? agendaListaHTML(list) : list.map(agendaCardHTML).join("");
+
+  grid.querySelectorAll('[data-act="ativo"]').forEach(el => el.addEventListener("change", e=>{
+    const id = Number(e.target.dataset.id);
+    rec(id).ativo = e.target.checked; saveStore();
+    toast(e.target.checked?"Apadrinhamento ativado":"Apadrinhamento inativado"); renderAgenda();
+  }));
+
+  grid.querySelectorAll('[data-act="retorno"]').forEach(el => el.addEventListener("click", e=>{
+    const key = e.currentTarget.dataset.key;
+    const o = padRec(key); o.semRetorno = !o.semRetorno; saveStore();
+    toast(o.semRetorno?"Marcado como sem retorno":"Marcação de sem retorno removida"); renderAgenda();
+  }));
 }
 
 /* botão WhatsApp (ou telefone simples / "sem telefone") */
@@ -715,34 +730,52 @@ function telsHTML(p){
 function agendaCardHTML(p){
   const apad = p.regs.map(r => {
     const nome = r.animalDefinido ? esc(r.animal) : "⚠ s/ animal";
-    const off = isAtivo(r) ? "" : " style=\"opacity:.45;text-decoration:line-through\"";
-    return `<span class="ag-animal"${off}>🐾 ${nome} · ${r.valor!=null?money(r.valor):"s/ valor"}</span>`;
+    const on = isAtivo(r);
+    return `<div class="ag-apad${on?"":" off"}">
+      <span class="ag-apad-info">🐾 ${nome} · ${r.valor!=null?money(r.valor):"s/ valor"}</span>
+      <label class="switch switch-xs" title="Apadrinhamento ativo"><input type="checkbox" data-act="ativo" data-id="${r.id}" ${on?"checked":""}><span class="slider"></span></label>
+    </div>`;
   }).join("");
   const meta = [];
   if (p.nascFmt) meta.push(`🎂 ${esc(p.nascFmt)}`);
   if (p.cpf) meta.push(`🪪 ${esc(p.cpf)}`);
-  return `<div class="agenda-card${p.temAtivo?"":" inativo"}">
+  return `<div class="agenda-card${p.temAtivo?"":" inativo"}${p.semRetorno?" sem-retorno":""}">
     <div class="ag-top">
       <div class="ag-name">${esc(p.nome)}</div>
-      ${p.temAtivo
-        ? `<span class="ag-badge ativo">ativo · ${money(p.totalMes)}/mês</span>`
-        : `<span class="ag-badge">inativo</span>`}
+      ${p.semRetorno
+        ? `<span class="ag-badge retorno">📵 sem retorno · não contabilizado</span>`
+        : p.temAtivo
+          ? `<span class="ag-badge ativo">ativo · ${money(p.totalMes)}/mês</span>`
+          : `<span class="ag-badge">inativo</span>`}
     </div>
     <div class="ag-desde">Padrinho desde <strong>${fmtData(p.desde)}</strong>${p.desde?` · ${tempoLabel(p.desde)}`:""}</div>
     <div class="ag-contato">${telsHTML(p)}</div>
     ${meta.length?`<div class="ag-meta">${meta.join('<span class="dot">·</span>')}</div>`:""}
     <div class="ag-animais">${apad}</div>
+    <div class="ag-actions">
+      <button class="retorno-btn${p.semRetorno?" on":""}" data-act="retorno" data-key="${esc(p.key)}" title="Marcar quando você tentou contato e não teve retorno">
+        ${p.semRetorno?"✓ Sem retorno (marcado)":"📵 Marcar sem retorno"}
+      </button>
+    </div>
   </div>`;
 }
 
 function agendaListaHTML(list){
   const rows = list.map(p => {
-    const animais = p.regs.map(r => r.animalDefinido ? esc(r.animal) : "s/ animal").join(", ");
-    const badge = p.temAtivo
-      ? `<span class="ag-badge ativo">${money(p.totalMes)}/mês</span>`
-      : `<span class="ag-badge">inativo</span>`;
-    return `<tr class="${p.temAtivo?"":"inativo"}">
-      <td><div class="al-nome">${esc(p.nome)}</div>${badge}</td>
+    const animais = p.regs.map(r => {
+      const nome = r.animalDefinido ? esc(r.animal) : "s/ animal";
+      const on = isAtivo(r);
+      return `<div class="al-apad${on?"":" off"}"><span>🐾 ${nome}</span>
+        <label class="switch switch-xs" title="Apadrinhamento ativo"><input type="checkbox" data-act="ativo" data-id="${r.id}" ${on?"checked":""}><span class="slider"></span></label></div>`;
+    }).join("");
+    const badge = p.semRetorno
+      ? `<span class="ag-badge retorno">📵 sem retorno</span>`
+      : p.temAtivo
+        ? `<span class="ag-badge ativo">${money(p.totalMes)}/mês</span>`
+        : `<span class="ag-badge">inativo</span>`;
+    const retBtn = `<button class="retorno-btn retorno-btn-sm${p.semRetorno?" on":""}" data-act="retorno" data-key="${esc(p.key)}" title="Marcar quando você tentou contato e não teve retorno">${p.semRetorno?"✓ Sem retorno":"📵 Sem retorno"}</button>`;
+    return `<tr class="${p.temAtivo?"":"inativo"}${p.semRetorno?" sem-retorno":""}">
+      <td><div class="al-nome">${esc(p.nome)}</div>${badge} ${retBtn}</td>
       <td class="al-desde">${fmtData(p.desde)}<small>${p.desde?tempoLabel(p.desde):""}</small></td>
       <td>${telsHTML(p)}</td>
       <td class="muted al-nowrap">${p.nascFmt?esc(p.nascFmt):"—"}</td>
@@ -758,7 +791,7 @@ function agendaListaHTML(list){
 /* ============================================================
    FINANCEIRO
    ============================================================ */
-$("#fin-prev").addEventListener("click", ()=>{ viewMonth.setMonth(viewMonth.getMonth()-1); renderFinanceiro(); });
+$("#fin-prev").addEventListener("click", ()=>{ viewMonth.setMonth(viewMonth.getMonth()-1); clampMonth(viewMonth); renderFinanceiro(); });
 $("#fin-next").addEventListener("click", ()=>{ viewMonth.setMonth(viewMonth.getMonth()+1); renderFinanceiro(); });
 $$("#fin-filtros .chip").forEach(c => c.addEventListener("click", ()=>{
   $$("#fin-filtros .chip").forEach(x=>x.classList.remove("active"));
@@ -786,29 +819,29 @@ function renderFinanceiro() {
   // linhas (inclui inativos no fim, acinzentados? mostramos só ativos + os que batem busca)
   let rows = REGS.filter(r => {
     if (q && !(r.padrinho.toLowerCase().includes(q) || String(r.animal).toLowerCase().includes(q))) return false;
-    if (finFiltro!=="todos") return isAtivo(r) && r.valor!=null && statusOf(r,ym)===finFiltro;
+    if (finFiltro!=="todos") return contaFin(r) && r.valor!=null && statusOf(r,ym)===finFiltro;
     return true;
   });
-  rows.sort((a,b)=> (isAtivo(b)-isAtivo(a)) || ((effDia(a)??99)-(effDia(b)??99)) );
+  rows.sort((a,b)=> (contaFin(b)-contaFin(a)) || ((effDia(a)??99)-(effDia(b)??99)) );
 
   const STATUSES = ["Previsto","Recebido","Pendente","Atrasado"];
   $("#fin-tbody").innerHTML = rows.map(r=>{
-    const ativo = isAtivo(r);
-    const st = r.valor!=null ? statusOf(r, ym) : "—";
+    const semRet = semRetornoDe(r);
+    const conta = contaFin(r);                       // entra na conta: ativo E com retorno
+    const st = (conta && r.valor!=null) ? statusOf(r, ym) : "—";
     const de = dataEfetiva(r, ym);
     const opts = STATUSES.map(s=>`<option ${s===st?"selected":""}>${s}</option>`).join("");
     const diaTxt = effDia(r)!=null ? "dia "+effDia(r) : `<span class="tag-rev" title="${esc(r.diaRaw)||'não informado'}">definir</span>`;
-    return `<tr data-id="${r.id}" style="${ativo?"":"opacity:.45"}">
-      <td>${esc(r.padrinho)}${r._novo?' <span class="tag-novo">novo</span>':''}</td>
+    return `<tr data-id="${r.id}" style="${conta?"":"opacity:.45"}">
+      <td>${esc(r.padrinho)}${semRet?' <span class="tag-semret" title="Padrinho sem retorno — contribuição não contabilizada. Desmarque na aba Padrinhos para voltar a contar.">sem retorno</span>':''}${r._novo?' <span class="tag-novo">novo</span>':''}${r._novo?' <button class="del-novo" data-act="del" title="Excluir este cadastro">🗑️</button>':''}</td>
       <td>${r.animalDefinido?esc(r.animal):'<span class="muted">⚠ s/ animal</span>'+(r.animalRevisar?` <span class="tag-rev" title="${esc(r.animalRaw)||''}">revisar</span>`:'')}</td>
       <td class="num">${r.valor!=null?money(r.valor):'<span class="tag-rev">s/ valor</span>'}</td>
       <td>${diaTxt}</td>
-      <td><input type="date" class="input input-sm" data-act="data" value="${de}" ${ativo&&r.valor!=null?"":"disabled"}></td>
+      <td><input type="date" class="input input-sm" data-act="data" value="${de}" ${conta&&r.valor!=null?"":"disabled"}></td>
       <td>${esc(r.forma)}</td>
-      <td><select class="status-select" data-act="status" ${ativo&&r.valor!=null?"":"disabled"} style="color:${STATUS_COLOR[st]||'#999'}">${opts}</select></td>
-      <td><label class="switch"><input type="checkbox" data-act="ativo" ${ativo?"checked":""}><span class="slider"></span></label>${r._novo?' <button class="del-novo" data-act="del" title="Excluir este cadastro">🗑️</button>':''}</td>
+      <td><select class="status-select" data-act="status" ${conta&&r.valor!=null?"":"disabled"} style="color:${STATUS_COLOR[st]||'#999'}">${opts}</select></td>
     </tr>`;
-  }).join("") || `<tr><td colspan="8">${emptyState("Nenhum registro.")}</td></tr>`;
+  }).join("") || `<tr><td colspan="7">${emptyState("Nenhum registro.")}</td></tr>`;
 
   $$("#fin-tbody tr").forEach(tr=>{
     const id = Number(tr.dataset.id);
@@ -821,10 +854,6 @@ function renderFinanceiro() {
       const o = rec(id); o.pay[ym]=o.pay[ym]||{}; o.pay[ym].data=e.target.value;
       if (e.target.value && (!o.pay[ym].status || o.pay[ym].status!=="Recebido")) o.pay[ym].status="Recebido";
       saveStore(); toast("Data registrada"); renderFinanceiro();
-    });
-    tr.querySelector('[data-act="ativo"]')?.addEventListener("change", e=>{
-      rec(id).ativo = e.target.checked; saveStore();
-      toast(e.target.checked?"Apadrinhamento ativado":"Apadrinhamento inativado"); renderFinanceiro();
     });
     tr.querySelector('[data-act="del"]')?.addEventListener("click", ()=>{
       if (confirm("Excluir este apadrinhamento cadastrado pelo painel? (não afeta a planilha original)")) excluirNovo(id);
