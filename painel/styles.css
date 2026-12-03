@@ -227,6 +227,8 @@ button{font-family:inherit;cursor:pointer}
 .tag-rev{font-size:.64rem;background:var(--accent-soft);color:#9a5a12;border:1px solid #f0cda0;border-radius:6px;padding:1px 5px;font-weight:700;cursor:help}
 /* ---- Tag "sem retorno" (contribuição não contabilizada) ---- */
 .tag-semret{font-size:.62rem;background:var(--atrasado-soft);color:var(--atrasado);border:1px solid var(--atrasado);border-radius:6px;padding:1px 6px;font-weight:700;vertical-align:middle;cursor:help}
+/* botão de mês desabilitado (antes do início do acompanhamento) */
+.icon-btn:disabled{opacity:.3;cursor:not-allowed}
 
 /* ---- Toast ---- */
 .toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:11px 20px;border-radius:12px;font-size:.88rem;z-index:80;box-shadow:var(--shadow-lg)}

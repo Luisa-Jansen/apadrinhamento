@@ -220,6 +220,7 @@ function renderDashboard() {
   });
   pendente = previsto - recebido;
 
+  $("#dash-nav-mes [data-mstep='-1']").disabled = (ym <= START_YM);   // trava antes de dez/2026
   $("#dash-mes-atual").textContent = MESES[viewMonth.getMonth()] + " " + viewMonth.getFullYear();
   $("#dash-mes-label").textContent = MESES[viewMonth.getMonth()] + "/" + viewMonth.getFullYear();
   $("#topbar-month").textContent = MESES[today.getMonth()].slice(0,3)+"/"+today.getFullYear();
@@ -289,7 +290,7 @@ function renderAlertas(ativos, porAnimal, ym) {
 /* ============================================================
    CALENDÁRIO
    ============================================================ */
-$("#cal-prev").addEventListener("click", ()=>{ calMonth.setMonth(calMonth.getMonth()-1); renderCalendario(); });
+$("#cal-prev").addEventListener("click", ()=>{ calMonth.setMonth(calMonth.getMonth()-1); clampMonth(calMonth); renderCalendario(); });
 $("#cal-next").addEventListener("click", ()=>{ calMonth.setMonth(calMonth.getMonth()+1); renderCalendario(); });
 $("#cal-hoje").addEventListener("click", ()=>{ calMonth = new Date(today.getFullYear(), today.getMonth(), 1); renderCalendario(); });
 $$("#cal-filtros .chip").forEach(c => c.addEventListener("click", ()=>{
@@ -314,6 +315,7 @@ function matchFiltroCal(r, ym, dia) {
 function renderCalendario() {
   const y = calMonth.getFullYear(), m = calMonth.getMonth(), ym = ymOf(calMonth);
   $("#cal-title").textContent = MESES[m] + " " + y;
+  $("#cal-prev").disabled = (ym <= START_YM);        // trava antes de dez/2026
   const ativos = activeRegs();
 
   // agrupar por dia
@@ -802,6 +804,7 @@ $("#fin-search").addEventListener("input", renderFinanceiro);
 function renderFinanceiro() {
   const ym = ymOf(viewMonth);
   $("#fin-title").textContent = MESES[viewMonth.getMonth()] + " " + viewMonth.getFullYear();
+  $("#fin-prev").disabled = (ym <= START_YM);        // trava antes de dez/2026
   const q = $("#fin-search").value.trim().toLowerCase();
 
   // resumo
@@ -886,7 +889,7 @@ function renderRelatorios() {
   let recTotal=0, recMes=0;
   const evol = {}; // ym -> recebido
   regs.forEach(r=>{ const o=recRead(r.id);
-    Object.entries(o.pay).forEach(([ym,p])=>{ if(p.status==="Recebido"){ recTotal+=r.valor; evol[ym]=(evol[ym]||0)+r.valor; if(ym===curYM)recMes+=r.valor; } });
+    Object.entries(o.pay).forEach(([ym,p])=>{ if(ym>=START_YM && p.status==="Recebido"){ recTotal+=r.valor; evol[ym]=(evol[ym]||0)+r.valor; if(ym===curYM)recMes+=r.valor; } });
   });
   const pctMes = estimada? Math.round(recMes/estimada*100):0;
 
@@ -900,7 +903,7 @@ function renderRelatorios() {
 
   // evolução últimos 12 meses (recebido) com referência estimada
   const months=[]; const base=new Date(today.getFullYear(), today.getMonth(),1);
-  for(let i=11;i>=0;i--){ const d=new Date(base.getFullYear(),base.getMonth()-i,1); months.push(ymOf(d)); }
+  for(let i=11;i>=0;i--){ const d=new Date(base.getFullYear(),base.getMonth()-i,1); const ym=ymOf(d); if(ym>=START_YM) months.push(ym); }   // acompanhamento começa em dez/2026
   const maxV = Math.max(estimada, ...months.map(m=>evol[m]||0), 1);
   $("#rel-evolucao").innerHTML = colBarsHTML(months.map(m=>{
     const [yy,mm]=m.split("-"); return { label:MESES[+mm-1].slice(0,3)+"/"+yy.slice(2), val:evol[m]||0 };
