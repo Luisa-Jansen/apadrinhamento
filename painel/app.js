@@ -16,6 +16,9 @@ function loadStore() {
 function saveStore() { localStorage.setItem(LS_KEY, JSON.stringify(store)); }
 function rec(id) { return store.records[id] || (store.records[id] = { ativo: true, diaConf: null, pay: {} }); }
 function recRead(id) { return store.records[id] || { ativo: true, diaConf: null, pay: {} }; }
+/* estado por padrinho (chaveado por padrinhoKey) — ex.: "sem retorno" de contato */
+function padRec(key) { if (!store.padrinhos) store.padrinhos = {}; return store.padrinhos[key] || (store.padrinhos[key] = {}); }
+function padRead(key) { return (store.padrinhos && store.padrinhos[key]) || {}; }
 
 /* ---------- Helpers ---------- */
 const BRL = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
@@ -30,6 +33,16 @@ const today = new Date();
 today.setHours(0,0,0,0);
 const ymOf = d => d.getFullYear() + "-" + String(d.getMonth()+1).padStart(2,"0");
 const curYM = ymOf(today);
+/* Início do acompanhamento financeiro: meses ANTES de dez/2026 não são
+   contabilizados (sem previsto/recebido/pendente/atraso, sem calendário).
+   A data de entrada do padrinho (cadastro/"desde") NÃO é afetada — isso é
+   só o acompanhamento mês a mês. */
+const START_YM = "2026-12";
+/* não deixa a navegação de mês ir antes do início do acompanhamento */
+function clampMonth(d){
+  if (ymOf(d) < START_YM){ const [y,m]=START_YM.split("-").map(Number); d.setFullYear(y, m-1, 1); }
+  return d;
+}
 function parseYM(ym){ const [y,m]=ym.split("-").map(Number); return {y, m:m-1}; }
 function daysInMonth(y,m){ return new Date(y,m+1,0).getDate(); }
 const esc = s => String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -78,14 +91,22 @@ function knownAnimals(){
   const m = {};
   aggAnimais(REGS.filter(r=>r.animalDefinido)).forEach(a=>{ m[a.key]=a.nome; });
   SEM_PAD.forEach(a=>{ if(!m[a.animalKey]) m[a.animalKey]=a.animal; });
+  (store.animaisExtra||[]).forEach(a=>{ if(!m[a.key]) m[a.key]=a.nome; });
   return m;
 }
 
 const isAtivo = r => recRead(r.id).ativo !== false;
+/* padrinho marcado "sem retorno" na Agenda: contato incerto, não respondeu —
+   a contribuição dele deixa de ser contabilizada (igual a inativo), de forma
+   reversível (desmarcou, volta a contar). Marca é por pessoa (padrinhoKey). */
+const semRetornoDe = r => padRead(r.padrinhoKey || normKey(r.padrinho)).semRetorno === true;
+/* entra nos cálculos financeiros/calendário: apadrinhamento ativo E padrinho com retorno */
+const contaFin = r => isAtivo(r) && !semRetornoDe(r);
 const effDia = r => { const o=recRead(r.id); return o.diaConf!=null ? o.diaConf : r.dia; };
 
 /* Status de um apadrinhamento num mês (YYYY-MM) */
 function statusOf(r, ym) {
+  if (ym < START_YM) return "—";                   // antes do início do acompanhamento: não há mês a acompanhar
   const o = recRead(r.id);
   const p = o.pay[ym];
   if (p && p.status) return p.status;              // override manual
@@ -140,18 +161,43 @@ function render(v) {
    ============================================================ */
 $$("#dash-nav-mes [data-mstep]").forEach(b => b.addEventListener("click", () => {
   viewMonth.setMonth(viewMonth.getMonth() + Number(b.dataset.mstep));
+  clampMonth(viewMonth);
   renderDashboard();
 }));
 
-function activeRegs(){ return REGS.filter(isAtivo); }
+function activeRegs(){ return REGS.filter(contaFin); }
 
-/* Animais cadastrados ainda sem padrinho (lista manual), excluindo os que já têm */
+/* ---- Roster do abrigo: animais adicionados/removidos manualmente ---- */
+function isOculto(key){ return (store.animaisOcultos||[]).includes(key); }
+function nomeAnimal(key){
+  const known = knownAnimals(); if (known[key]) return known[key];
+  const ex = (store.animaisExtra||[]).find(a=>a.key===key); if (ex) return ex.nome;
+  return key;
+}
+function isExtra(key){ return (store.animaisExtra||[]).some(a=>a.key===key); }
+/* base de animais sem padrinho = lista da planilha + adicionados no painel */
+function semPadrinhoBase(){
+  const map = {};
+  SEM_PAD.forEach(a=>{ map[a.animalKey] = { key:a.animalKey, nome:a.animal }; });
+  (store.animaisExtra||[]).forEach(a=>{ map[a.key] = { key:a.key, nome:a.nome }; });
+  return Object.values(map);
+}
+/* animais tirados do abrigo (fora do abrigo) */
+function animaisRemovidos(){
+  return (store.animaisOcultos||[])
+    .map(k=>({ key:k, nome:nomeAnimal(k) }))
+    .sort((a,b)=>a.nome.localeCompare(b.nome));
+}
+
+/* Animais cadastrados ainda sem padrinho (lista manual), excluindo os que já têm e os que saíram do abrigo */
 function semPadrinhoAnimais(){
   const comPad = new Set(activeRegs().filter(r=>r.animalDefinido).map(r=>r.animalKey));
-  return SEM_PAD.filter(a=>!comPad.has(a.animalKey)).map(a=>({
-    key:a.animalKey, nome:a.animal, definido:true, semPadrinho:true,
-    padrinhos:0, total:0, forma:{}, regs:[]
-  }));
+  return semPadrinhoBase()
+    .filter(a=>!comPad.has(a.key) && !isOculto(a.key))
+    .map(a=>({
+      key:a.key, nome:a.nome, definido:true, semPadrinho:true,
+      padrinhos:0, total:0, forma:{}, regs:[]
+    }));
 }
 
 function renderDashboard() {
