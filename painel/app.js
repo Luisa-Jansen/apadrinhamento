@@ -399,13 +399,19 @@ function aggAnimais(regs) {
 
 $("#animal-search").addEventListener("input", renderAnimais);
 $("#animal-sort").addEventListener("change", renderAnimais);
+$("#btn-novo-animal").addEventListener("click", openNovoAnimalModal);
+
+/* botão ✕ p/ tirar o animal do abrigo (só p/ animais reais) */
+function removeBtnHTML(key){
+  return `<button class="ac-remove" data-remove="${esc(key)}" title="Tirar do abrigo">✕</button>`;
+}
 
 function renderAnimais() {
   const ativos = activeRegs();
-  const all = aggAnimais(ativos).concat(semPadrinhoAnimais());
+  const all = aggAnimais(ativos).concat(semPadrinhoAnimais()).filter(a=>!isOculto(a.key));
   const defs = all.filter(a=>a.definido);
 
-  // rankings
+  // rankings (só o abrigo atual — fora do abrigo não entra)
   const topPad = [...defs].sort((a,b)=>b.padrinhos-a.padrinhos).slice(0,5);
   const topArr = [...defs].sort((a,b)=>b.total-a.total).slice(0,5);
   const lowArr = [...defs].filter(a=>a.total>0).sort((a,b)=>a.total-b.total).slice(0,5);
@@ -414,9 +420,12 @@ function renderAnimais() {
     rankCard("💎 Maior arrecadação", topArr, a=>money(a.total)) +
     rankCard("🔻 Menor arrecadação", lowArr, a=>money(a.total));
 
+  // animais fora do abrigo (cinza, rótulo neutro) entram no fim do grid
+  const fora = animaisRemovidos().map(a=>({ key:a.key, nome:a.nome, definido:true, foraDoAbrigo:true, padrinhos:0, total:0, forma:{}, regs:[] }));
+
   // grid
   const q = $("#animal-search").value.trim().toLowerCase();
-  let list = all.filter(a => !q || a.nome.toLowerCase().includes(q));
+  let list = all.concat(fora).filter(a => !q || a.nome.toLowerCase().includes(q));
   const sort = $("#animal-sort").value;
   const sorters = {
     "arrec-desc":(a,b)=>b.total-a.total, "arrec-asc":(a,b)=>a.total-b.total,
@@ -426,19 +435,112 @@ function renderAnimais() {
   list.sort(sorters[sort]);
 
   $("#animal-grid").innerHTML = list.length ? list.map(a=>{
+    // fora do abrigo — cinza, rótulo neutro, com opção de trazer de volta
+    if (a.foraDoAbrigo) return `<div class="animal-card fora">
+      <div class="ac-name">🐾 ${esc(a.nome)}</div>
+      <span class="badge-fora">Não está mais no abrigo</span>
+      <div><button class="ac-restore" data-restore="${esc(a.key)}">↩ Trazer de volta</button>${
+        isExtra(a.key) ? ` <button class="ac-restore ac-del" data-del="${esc(a.key)}">🗑 Excluir</button>` : ""
+      }</div></div>`;
+    const rm = a.definido ? removeBtnHTML(a.key) : "";
     if (a.semPadrinho) return `<div class="animal-card sem-padrinho" data-animal="${esc(a.key)}">
+      ${rm}
       <div class="ac-name">🐾 ${esc(a.nome)}</div>
       <span class="badge-sp">🏠 Sem padrinho ainda</span>
       <div class="ac-stats" style="margin-top:10px"><span>0 padrinho(s)</span><span>—</span></div></div>`;
     const warn = a.total<30 || !a.definido;
     const segs = Object.entries(a.forma).map(([k,v])=>`<i style="flex:${v||1};background:${FORMA_COLOR[k]||'#999'}"></i>`).join("");
     return `<div class="animal-card ${warn?'warn':''}" data-animal="${esc(a.key)}">
+      ${rm}
       <div class="ac-name">${a.definido?'🐾':'⚠'} ${esc(a.nome)}</div>
       <div class="ac-val">${money(a.total)}<span class="muted" style="font-size:.7rem"> /mês</span></div>
       <div class="ac-stats"><span>${a.padrinhos} padrinho(s)</span><span>${money(a.padrinhos?a.total/a.padrinhos:0)} méd.</span></div>
       <div class="ac-forma">${segs}</div></div>`;
   }).join("") : emptyState("Nenhum animal encontrado.");
-  $$("#animal-grid .animal-card").forEach(c => c.addEventListener("click", ()=>showAnimalModal(c.dataset.animal)));
+  $$("#animal-grid .ac-remove").forEach(b => b.addEventListener("click", e=>{
+    e.stopPropagation(); removerAnimal(b.dataset.remove);
+  }));
+  $$("#animal-grid [data-restore]").forEach(el => el.addEventListener("click", e=>{
+    e.stopPropagation(); restaurarAnimal(el.dataset.restore);
+  }));
+  $$("#animal-grid [data-del]").forEach(el => el.addEventListener("click", e=>{
+    e.stopPropagation(); excluirAnimalExtra(el.dataset.del);
+  }));
+  $$("#animal-grid .animal-card[data-animal]").forEach(c => c.addEventListener("click", ()=>showAnimalModal(c.dataset.animal)));
+}
+
+/* ---- adicionar / remover animais manualmente ---- */
+function openNovoAnimalModal(){
+  $("#modal-content").innerHTML = `
+    <div class="modal-head"><h2>➕ Adicionar animal</h2><button class="icon-btn" id="modal-close">✕</button></div>
+    <div class="modal-body">
+      <form id="form-animal" class="form">
+        <label>Nome do animal <span class="req">*</span>
+          <input class="input" name="nome" required placeholder="Ex.: Thor" autocomplete="off"></label>
+        <p class="muted" style="font-size:.82rem;margin:-4px 0 0">Entra no abrigo como <strong>sem padrinho</strong>. Quando alguém apadrinhá-lo, use o botão “Novo apadrinhamento”.</p>
+        <div id="animal-erro" class="form-erro hidden"></div>
+        <div class="form-actions">
+          <button type="button" class="btn" id="animal-cancel">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Adicionar</button>
+        </div>
+      </form>
+    </div>`;
+  $("#modal-backdrop").classList.remove("hidden");
+  $("#modal-close").addEventListener("click", closeModal);
+  $("#animal-cancel").addEventListener("click", closeModal);
+  $("#form-animal").addEventListener("submit", e=>{ e.preventDefault(); salvarNovoAnimal(e.target); });
+}
+
+function salvarNovoAnimal(form){
+  const raw = (new FormData(form).get("nome")||"").trim();
+  const erro = $("#animal-erro");
+  if (!raw) return showErro(erro,"Informe o nome do animal.");
+  const key = animalKeyOf(raw);
+  if (!key) return showErro(erro,"Nome inválido.");
+  const nome = titleCase(animalBase(raw)) || raw;
+  const known = knownAnimals();
+  const existe = known[key] || isExtra(key);
+  if (existe) {
+    if (isOculto(key)) {   // estava fora do abrigo -> traz de volta
+      restaurarAnimal(key); closeModal(); return;
+    }
+    return showErro(erro, `“${known[key]||nome}” já está cadastrado.`);
+  }
+  store.animaisExtra = store.animaisExtra || [];
+  store.animaisExtra.push({ key, nome, cadastro: todayISO() });
+  saveStore(); closeModal();
+  toast(nome+" adicionado ao abrigo ✓");
+  renderAnimais();
+}
+
+function removerAnimal(key){
+  const nome = nomeAnimal(key);
+  const comPad = activeRegs().some(r=>r.animalDefinido && r.animalKey===key);
+  let msg = `Tirar “${nome}” do abrigo?\n\nEle sai dos rankings e fica em cinza, marcado como “Não está mais no abrigo” (dá para trazer de volta quando quiser).`;
+  if (comPad) msg += `\n\n⚠ Este animal tem apadrinhamento(s) ativo(s) — eles continuam no Financeiro. Se os padrinhos pararam de contribuir, inative-os na aba Padrinhos.`;
+  if (!confirm(msg)) return;
+  store.animaisOcultos = store.animaisOcultos || [];
+  if (!store.animaisOcultos.includes(key)) store.animaisOcultos.push(key);
+  saveStore();
+  toast(nome+" saiu do abrigo");
+  renderAnimais();
+}
+
+function restaurarAnimal(key){
+  store.animaisOcultos = (store.animaisOcultos||[]).filter(k=>k!==key);
+  saveStore();
+  toast(nomeAnimal(key)+" de volta ao abrigo");
+  renderAnimais();
+}
+
+function excluirAnimalExtra(key){
+  const nome = nomeAnimal(key);
+  if (!confirm(`Excluir definitivamente “${nome}”? Ele foi adicionado pelo painel e será removido de vez.`)) return;
+  store.animaisExtra = (store.animaisExtra||[]).filter(a=>a.key!==key);
+  store.animaisOcultos = (store.animaisOcultos||[]).filter(k=>k!==key);
+  saveStore();
+  toast(nome+" excluído");
+  renderAnimais();
 }
 
 function rankCard(title, list, valfn) {
@@ -466,9 +568,13 @@ function showAnimalModal(key) {
           <div class="alert" style="background:var(--surface-2)"><span class="a-ic">🏠</span>
             <div><strong>${esc(sp.nome)}</strong> ainda não tem padrinho. Quando alguém apadrinhá-lo,
             basta cadastrar o apadrinhamento que ele aparece normalmente nos indicadores.</div></div>
+          <div class="form-actions" style="margin-top:16px">
+            <button type="button" class="btn btn-ghost btn-sm" id="modal-remover">Tirar do abrigo</button>
+          </div>
         </div>`;
       $("#modal-backdrop").classList.remove("hidden");
       $("#modal-close").addEventListener("click", closeModal);
+      $("#modal-remover").addEventListener("click", ()=>{ closeModal(); removerAnimal(sp.key); });
     }
     return;
   }
@@ -497,9 +603,13 @@ function showAnimalModal(key) {
       ${padrLines}
       <h3 style="margin:16px 0 8px">Formas de pagamento</h3>
       <div class="legend">${segs}</div>
+      <div class="form-actions" style="margin-top:16px">
+        <button type="button" class="btn btn-ghost btn-sm" id="modal-remover">Tirar do abrigo</button>
+      </div>
     </div>`;
   $("#modal-backdrop").classList.remove("hidden");
   $("#modal-close").addEventListener("click", closeModal);
+  $("#modal-remover").addEventListener("click", ()=>{ closeModal(); removerAnimal(key); });
 }
 function closeModal(){ $("#modal-backdrop").classList.add("hidden"); }
 $("#modal-backdrop").addEventListener("click", e=>{ if(e.target.id==="modal-backdrop") closeModal(); });

@@ -120,7 +120,10 @@
       <div class="view-head">
         <div><h1>Painel por Animal</h1>
           <p class="muted">Ficha financeira de cada animal e rankings.</p></div>
-        <input type="search" id="animal-search" class="input" placeholder="🔍 Buscar animal...">
+        <div class="va-tools">
+          <input type="search" id="animal-search" class="input" placeholder="🔍 Buscar animal...">
+          <button id="btn-novo-animal" class="btn btn-novo btn-sm">➕ Adicionar animal</button>
+        </div>
       </div>
       <div class="grid-3" id="rankings"></div>
       <div class="panel">
@@ -133,7 +136,7 @@
               <option value="arrec-asc">Menor arrecadação</option>
               <option value="padr-desc">Mais padrinhos</option>
               <option value="padr-asc">Menos padrinhos</option>
-              <option value="nome">Nome (A-Z)</option>
+              <option value="nome" selected>Nome (A-Z)</option>
             </select>
           </div>
         </div>
