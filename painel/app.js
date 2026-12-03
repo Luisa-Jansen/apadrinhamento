@@ -1743,11 +1743,28 @@ function dupIgnoreSet(){ try { return new Set(JSON.parse(localStorage.getItem(DU
 function dupIgnoreAdd(id){ const s = dupIgnoreSet(); s.add(id); localStorage.setItem(DUP_IGNORE_KEY, JSON.stringify([...s])); }
 function pairId(a, b){ return [a, b].sort().join("|"); }
 
+/* Nome que representa DOIS pets num registro só (ex.: "Tom e Zayra",
+   "Tigrona - Nina", "Cristal Branca e Juju"). Esses NÃO são candidatos a
+   unificação — o fluxo certo é a divisão (seção Multi-animal). Separadores:
+   " e ", vírgula, "/", "+", "&" e hífen entre espaços. Só conta como dois
+   pets se ao menos 2 partes "parecem nome" (evita "Lorena (idosa)"). */
+function nomeDeDoisPets(nome){
+  const partes = String(nome||"")
+    .replace(/\(.*?\)/g, " ")
+    .split(/\s+e\s+|\s*[,\/+&]\s*|\s+-\s+|\s+dois\s+/i)
+    .map(s => animalBase(s).trim()).filter(Boolean);
+  return partes.length >= 2 && partes.filter(pareceNome).length >= 2;
+}
+
 function sugestoesDuplicados(){
   const nm = animalNomeMap();
   const ign = dupIgnoreSet();
+  // nomes combinados (registros multi-animal ou com cara de "2 pets") não
+  // entram como duplicado — senão o detector pareia "Tom" com "Tom e Zayra".
+  const multiKeys = new Set(REGS.filter(r => r.multiAnimal).map(r => resolveAnimalKey(r.animalKey)));
   const items = Object.entries(nm).map(([k,n]) => ({ key:k, nome:n, norm:normKey(n) }))
-    .filter(it => !isOculto(it.key));
+    .filter(it => !isOculto(it.key))
+    .filter(it => !multiKeys.has(it.key) && !nomeDeDoisPets(it.nome));
   const pairs = [];
   for (let i=0;i<items.length;i++) for (let j=i+1;j<items.length;j++){
     const a = items[i], b = items[j];
@@ -1760,11 +1777,20 @@ function sugestoesDuplicados(){
 }
 
 /* --- multi-animal --- */
-function multiAnimalRegs(){ return REGS.filter(r => r.multiAnimal); }
+/* Registro que PARECE ser 2 pets (ex.: "Tigrona - Nina") mas o etl NÃO
+   marcou como multiAnimal (o hífen não era separador). Entra na seção
+   Multi-animal apenas como SUGESTÃO revisável — nunca dividido automático —
+   e pode ser dispensado ("É um animal só" -> records[id].naoDividir). */
+function sugeridoDoisPets(r){
+  return !r.multiAnimal && r.animalDefinido
+    && !recRead(r.id).naoDividir
+    && nomeDeDoisPets(r.animal);
+}
+function multiAnimalRegs(){ return REGS.filter(r => r.multiAnimal || sugeridoDoisPets(r)); }
 function splitAnimalTokens(raw){
   return String(raw||"")
     .replace(/\(.*?\)/g, " ")
-    .split(/\s+e\s+|,|\/|\+|&|\s+dois\s+/i)
+    .split(/\s+e\s+|\s+-\s+|,|\/|\+|&|\s+dois\s+/i)   // hífen entre espaços também separa
     .map(s => s.trim()).filter(Boolean);
 }
 /* artigos que começam um token ("o russo" -> "russo") */
@@ -1847,9 +1873,16 @@ function desfazerRateio(id){
   if (o) delete o.rateio;
   saveStore(); toast("Divisão desfeita"); renderRevisao();
 }
+/* Dispensa uma SUGESTÃO de dois pets (ex.: "Lorena - idosa" = 1 pet só). */
+function ignorarDoisPets(id){
+  rec(id).naoDividir = true;
+  saveStore(); toast("Marcado como um animal só"); renderRevisao();
+}
 function autoSplitTodos(){
   let changed = 0;
-  multiAnimalRegs().forEach(r => {
+  // só os marcados pelo etl (multiAnimal) entram no automático; os sugeridos
+  // por hífen exigem confirmação manual (podem ser falso positivo).
+  REGS.filter(r => r.multiAnimal).forEach(r => {
     if ((recRead(r.id).rateio||[]).length) return;
     const matched = detectarAnimais(r);
     if (matched.length >= 2) { rec(r.id).rateio = montarRateio(r, matched); changed++; }
@@ -1915,22 +1948,26 @@ function renderRevisao(){
       </div>`;
     }
     const detect = detectarAnimais(r);
+    const sug = !r.multiAnimal;   // sugerido por hífen (não marcado pelo etl)
+    const sugTag = sug ? ` <span class="tag-rev" title="Sugerido automaticamente pelo hífen — confirme a divisão ou marque como um animal só.">sugerido</span>` : "";
     const preview = detect.length>=2
       ? `<div class="rev-split">${montarRateio(r, detect).map(it=>`<span class="rev-chip">${esc(it.nome)} · ${money(it.valor)}</span>`).join("")}</div>`
       : `<p class="muted" style="font-size:.82rem;margin:4px 0">Não reconheci 2 animais conhecidos — informe abaixo (texto livre ou "a definir").</p>`;
     return `<div class="rev-card ${detect.length>=2?'':'warn'}">
-      <div class="rev-multi-top"><strong>${esc(r.padrinho)}</strong> · ${money(r.valor)} <span class="muted">(${esc(r.animalRaw)})</span></div>
+      <div class="rev-multi-top"><strong>${esc(r.padrinho)}</strong> · ${money(r.valor)} <span class="muted">(${esc(r.animalRaw)})</span>${sugTag}</div>
       ${preview}
       <div class="rev-actions">
         ${detect.length>=2?`<button class="btn btn-sm btn-primary" data-auto="${r.id}">Aplicar divisão (${detect.length})</button>`:""}
         <input class="input input-sm rev-manual" data-manual="${r.id}" placeholder="animais, separados por vírgula" value="${esc(detect.map(d=>d.nome).join(", "))}" style="flex:1;min-width:160px">
         <button class="btn btn-sm" data-manapply="${r.id}">Aplicar</button>
+        ${sug?`<button class="btn btn-sm btn-ghost" data-ign2="${r.id}" title="Não é dois pets — tratar como um animal só">É um animal só</button>`:""}
       </div>
     </div>`;
   }).join("") : emptyState("Nenhum registro multi-animal.");
 
   $$("#rev-multi [data-auto]").forEach(b => b.addEventListener("click", () => aplicarRateioAuto(+b.dataset.auto)));
   $$("#rev-multi [data-undo]").forEach(b => b.addEventListener("click", () => desfazerRateio(+b.dataset.undo)));
+  $$("#rev-multi [data-ign2]").forEach(b => b.addEventListener("click", () => ignorarDoisPets(+b.dataset.ign2)));
   $$("#rev-multi [data-manapply]").forEach(b => b.addEventListener("click", () => {
     const id = +b.dataset.manapply;
     const inp = $(`#rev-multi [data-manual="${id}"]`);
