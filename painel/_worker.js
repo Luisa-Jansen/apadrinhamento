@@ -49,8 +49,11 @@ function aplicarPatch(cur, patch) {
   cur = cur && typeof cur === "object" ? cur : { ...ESTADO_INICIAL };
   patch = patch || {};
 
-  // records / padrinhos: mapas por id/chave. valor null => apagar.
-  for (const campo of ["records", "padrinhos"]) {
+  // records / padrinhos / aliases / animalNomes: mapas por id/chave.
+  //   aliases     = { chaveDuplicada -> chaveOficial } (unificacao de animais)
+  //   animalNomes = { chaveOficial -> "Nome oficial" } (nome escolhido pelo admin)
+  // valor null => apagar a chave.
+  for (const campo of ["records", "padrinhos", "aliases", "animalNomes"]) {
     const p = patch[campo];
     if (p && typeof p === "object") {
       cur[campo] = cur[campo] || {};

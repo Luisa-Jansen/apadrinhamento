@@ -25,6 +25,7 @@
       <button class="nav-item" data-view="agenda"><span>🤝</span>Padrinhos</button>
       <button class="nav-item" data-view="financeiro"><span>💰</span>Financeiro</button>
       <button class="nav-item" data-view="relatorios"><span>📈</span>Relatórios</button>
+      <button class="nav-item" data-view="revisao"><span>🔀</span>Revisão <span id="revisao-badge" class="nav-badge hidden"></span></button>
     </nav>
     <div class="sidebar-foot">
       <button id="btn-novo" class="btn btn-novo btn-sm">➕ Novo apadrinhamento</button>
@@ -233,6 +234,38 @@
       <div class="panel">
         <div class="panel-head"><h3>Arrecadação por animal (estimada)</h3></div>
         <div class="panel-body" id="rel-por-animal"></div>
+      </div>
+    </section>
+
+    <!-- ============ REVISÃO ============ -->
+    <section class="view hidden" id="view-revisao">
+      <div class="view-head">
+        <div><h1>Revisão de dados</h1>
+          <p class="muted">Unifique animais duplicados e resolva apadrinhamentos de vários animais. Nada é apagado — tudo é reversível.</p></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h3>🔀 Animais possivelmente duplicados</h3></div>
+        <div class="panel-body">
+          <p class="muted" style="margin:-4px 0 12px">Sugestões por semelhança de nome. Confirme só quando forem realmente o mesmo animal — escolha qual nome será o oficial.</p>
+          <div id="rev-duplicados"></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h3>🐾🐾 Apadrinhamentos de vários animais</h3></div>
+        <div class="panel-body">
+          <p class="muted" style="margin:-4px 0 12px">Registros em que o padrinho citou mais de um animal num valor só. O valor é dividido igualmente entre os animais identificados.</p>
+          <div class="form-actions" style="justify-content:flex-start;margin-bottom:12px">
+            <button class="btn btn-primary btn-sm" id="rev-autosplit">⚡ Separar automaticamente pelos nomes</button>
+          </div>
+          <div id="rev-multi"></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h3>✅ Unificações já aplicadas</h3></div>
+        <div class="panel-body"><div id="rev-aplicadas"></div></div>
       </div>
     </section>
   </main>

@@ -21,6 +21,145 @@ function padRec(key) { if (!store.padrinhos) store.padrinhos = {}; return store.
 function padRead(key) { return (store.padrinhos && store.padrinhos[key]) || {}; }
 
 /* ============================================================
+   CAMADA DE RESOLUCAO (unificacao de animais + rateio de valor)
+   ------------------------------------------------------------
+   - store.aliases     = { chaveDuplicada -> chaveOficial }
+   - store.animalNomes = { chaveOficial   -> "Nome oficial" }
+   - store.records[id].rateio = [{animalKey, nome, valor}]  (divisao de 1
+     registro multi-animal entre varios animais reais)
+   Nada e apagado da base: tudo e resolvido em tempo de tela e reversivel.
+   ============================================================ */
+/* Segue a cadeia de aliases ate a chave oficial (com guarda anti-ciclo). */
+function resolveAnimalKey(key){
+  if (!key) return key;
+  const al = store.aliases || {};
+  let k = key; const seen = new Set();
+  while (al[k] && !seen.has(k)) { seen.add(k); k = al[k]; }
+  return k;
+}
+/* true se duas chaves ja apontam para o mesmo animal oficial */
+function mesmoAnimal(a, b){ return resolveAnimalKey(a) === resolveAnimalKey(b); }
+
+/* Mapa chaveOficial -> melhor nome de exibicao. NAO chama aggAnimais
+   (evita recursao com nomeAnimal/knownAnimals). */
+function animalNomeMap(){
+  const m = {};
+  const consider = (key, nome) => {
+    if (!key) return;
+    const k = resolveAnimalKey(key);
+    if (store.animalNomes && store.animalNomes[k]) { m[k] = store.animalNomes[k]; return; }
+    if (nome && (!m[k] || String(nome).length > m[k].length)) m[k] = nome;
+  };
+  REGS.forEach(r => { if (r.animalDefinido) consider(r.animalKey, r.animal); });
+  SEM_PAD.forEach(a => consider(a.animalKey, a.animal));
+  (store.animaisExtra || []).forEach(a => consider(a.key, a.nome));
+  Object.values(store.records || {}).forEach(o => (o.rateio || []).forEach(it => consider(it.animalKey, it.nome)));
+  // nomes oficiais escolhidos tem prioridade absoluta
+  Object.keys(store.animalNomes || {}).forEach(k => { m[resolveAnimalKey(k)] = store.animalNomes[k]; });
+  return m;
+}
+
+/* Expande um registro em "parcelas" (padrinho -> animal -> valor).
+   - com rateio: N parcelas (soma = valor do registro)
+   - normal:     1 parcela (valor cheio, animal resolvido)
+   O valor do padrinho continua contado UMA vez (soma das parcelas). */
+function parcelasDe(r){
+  const padKey = r.padrinhoKey || normKey(r.padrinho);
+  const o = recRead(r.id);
+  if (Array.isArray(o.rateio) && o.rateio.length){
+    return o.rateio.map(it => ({
+      animalKey: resolveAnimalKey(it.animalKey),
+      nome: it.nome || null,
+      valor: it.valor || 0,
+      padrinhoKey: padKey, reg: r, forma: r.forma, definido: true,
+    }));
+  }
+  const def = !!r.animalDefinido;
+  return [{
+    animalKey: def ? resolveAnimalKey(r.animalKey) : "__sem_animal__",
+    nome: def ? r.animal : null,
+    valor: r.valor || 0,
+    padrinhoKey: padKey, reg: r, forma: r.forma, definido: def,
+  }];
+}
+/* true se o registro contribui (em qualquer parcela) para o animal `key` */
+function regTemAnimal(r, key){ return parcelasDe(r).some(p => p.animalKey === key); }
+
+/* ============================================================
+   ENCERRAMENTO DE APADRINHAMENTO (vínculo padrinho -> animal)
+   ------------------------------------------------------------
+   Um vínculo é uma PARCELA (padrinho -> um animal). Encerrar não
+   apaga nada: grava um registro de encerramento em
+       store.records[id].encerrado = { [animalKey]: {data, motivo, obs} }
+   e, quando TODAS as parcelas do registro foram encerradas, marca o
+   registro como inativo (ativo:false) para sair dos cálculos. Os
+   pagamentos (pay) e todo o cadastro continuam intactos e consultáveis.
+   Tudo é reversível (Reativar remove o encerramento).
+   ============================================================ */
+const MOTIVO_LABEL = { adotado:"Adotado", faleceu:"Faleceu", saiu:"Saiu do abrigo", outro:"Outro motivo" };
+const MOTIVO_ICON  = { adotado:"🏡", faleceu:"🕊️", saiu:"🚪", outro:"✏️" };
+
+function encMap(id){ return recRead(id).encerrado || {}; }
+function parcelaEncerrada(id, ak){ return !!encMap(id)[ak]; }
+/* parcelas que o padrinho AINDA apadrinha (exclui as encerradas) */
+function parcelasAtivasDe(r){ const e = encMap(r.id); return parcelasDe(r).filter(p => !e[p.animalKey]); }
+/* valor do registro que ainda conta (soma só das parcelas não encerradas) */
+function valorAtivoDe(r){
+  const e = encMap(r.id);
+  if (!e || !Object.keys(e).length) return r.valor || 0;
+  return parcelasDe(r).filter(p => !e[p.animalKey]).reduce((s,p)=>s+(p.valor||0), 0);
+}
+/* quantos recebimentos já foram confirmados neste registro (p/ mostrar no histórico) */
+function pagRecebidos(id){
+  const pay = recRead(id).pay || {}; let n = 0;
+  for (const k in pay){ if (pay[k] && pay[k].status === "Recebido") n++; }
+  return n;
+}
+
+/* Encerra o vínculo do animal `ak` dentro do registro `id`. */
+function encerrarVinculo(id, ak, motivo, obs){
+  const o = rec(id);
+  o.encerrado = o.encerrado || {};
+  o.encerrado[ak] = { data: todayISO(), motivo: motivo || "outro", obs: (obs||"").trim() };
+  // se não sobrou nenhuma parcela ativa, o registro inteiro vira inativo
+  const r = REGS.find(x => x.id === id);
+  if (r && !parcelasAtivasDe(r).length) o.ativo = false;
+  saveStore();
+}
+/* Reabre (reativa) um vínculo encerrado — ou um registro legado inativado sem motivo. */
+function reabrirVinculo(id, ak){
+  const o = rec(id);
+  if (o.encerrado) delete o.encerrado[ak];
+  if (o.encerrado && !Object.keys(o.encerrado).length) delete o.encerrado;
+  o.ativo = true;
+  saveStore();
+}
+
+/* Lista os vínculos de um padrinho separados em ativos x histórico.
+   `regs` = registros do padrinho (de aggPadrinhos). */
+function vinculosDe(regs){
+  const ativos = [], historico = [];
+  regs.forEach(r => {
+    const o = recRead(r.id);
+    const enc = o.encerrado || {};
+    const regAtivo = o.ativo !== false;
+    parcelasDe(r).forEach(pc => {
+      const v = {
+        id: r.id, animalKey: pc.animalKey, definido: pc.definido,
+        nome: pc.definido ? nomeAnimal(pc.animalKey) : "⚠ s/ animal",
+        valor: pc.valor || 0, desde: r.cadastro, forma: r.forma,
+      };
+      if (enc[pc.animalKey]) { v.encerrado = enc[pc.animalKey]; historico.push(v); }
+      else if (!regAtivo)    { v.inativo = true; historico.push(v); }
+      else                    ativos.push(v);
+    });
+  });
+  // histórico: mais recentes primeiro (por data de encerramento)
+  historico.sort((a,b)=> String((b.encerrado||{}).data||"").localeCompare(String((a.encerrado||{}).data||"")));
+  return { ativos, historico };
+}
+
+/* ============================================================
    SINCRONIZACAO COM O SERVIDOR (Cloudflare D1, via /api/estado)
    Guarda o "store" no banco para que todos os voluntarios vejam e
    salvem no mesmo lugar. Salva automatico (debounce) e, a cada 15s,
@@ -42,7 +181,7 @@ function setSyncStatus(txt, cls){
 function storeVazio(s){
   if (!s) return true;
   const semMapa = o => !o || Object.keys(o).length === 0;
-  return semMapa(s.records) && semMapa(s.padrinhos)
+  return semMapa(s.records) && semMapa(s.padrinhos) && semMapa(s.aliases) && semMapa(s.animalNomes)
     && !(s.novos||[]).length && !(s.animaisExtra||[]).length && !(s.animaisOcultos||[]).length;
 }
 
@@ -50,7 +189,7 @@ function storeVazio(s){
 function montarPatch(){
   const snap = snapshot || {};
   const patch = {};
-  for (const campo of ["records","padrinhos"]){
+  for (const campo of ["records","padrinhos","aliases","animalNomes"]){
     const cur = store[campo] || {}, old = snap[campo] || {};
     const diff = {};
     new Set([...Object.keys(cur), ...Object.keys(old)]).forEach(k=>{
@@ -102,6 +241,7 @@ function adotarServidor(dados, versao){
 function rerenderAtual(){
   const nav = document.querySelector(".nav-item.active");
   render(nav ? nav.dataset.view : "dashboard");
+  if (typeof updateRevisaoBadge === "function") updateRevisaoBadge();
 }
 
 function scheduleSync(){
@@ -250,14 +390,9 @@ function titleCase(s){
 }
 function animalBase(s){ return String(s).replace(/\(.*?\)/g,"").replace(/[^\p{L}\p{N} \-'./]/gu,"").replace(/\s+/g," ").replace(/^[-\s]+|[-\s]+$/g,""); }
 function animalKeyOf(raw){ let k = normKey(titleCase(animalBase(raw))); return _ALIASES[k]||k; }
-/* mapa key->nome canônico dos animais já conhecidos (com e sem padrinho) */
-function knownAnimals(){
-  const m = {};
-  aggAnimais(REGS.filter(r=>r.animalDefinido)).forEach(a=>{ m[a.key]=a.nome; });
-  SEM_PAD.forEach(a=>{ if(!m[a.animalKey]) m[a.animalKey]=a.animal; });
-  (store.animaisExtra||[]).forEach(a=>{ if(!m[a.key]) m[a.key]=a.nome; });
-  return m;
-}
+/* mapa chaveOficial->nome dos animais já conhecidos (com e sem padrinho),
+   já resolvendo duplicados unificados. */
+function knownAnimals(){ return animalNomeMap(); }
 
 const isAtivo = r => recRead(r.id).ativo !== false;
 /* padrinho marcado "sem retorno" na Agenda: contato incerto, não respondeu —
@@ -318,6 +453,7 @@ function render(v) {
   else if (v === "agenda") renderAgenda();
   else if (v === "financeiro") renderFinanceiro();
   else if (v === "relatorios") renderRelatorios();
+  else if (v === "revisao") renderRevisao();
 }
 
 /* ============================================================
@@ -332,18 +468,22 @@ $$("#dash-nav-mes [data-mstep]").forEach(b => b.addEventListener("click", () => 
 function activeRegs(){ return REGS.filter(contaFin); }
 
 /* ---- Roster do abrigo: animais adicionados/removidos manualmente ---- */
-function isOculto(key){ return (store.animaisOcultos||[]).includes(key); }
-function nomeAnimal(key){
-  const known = knownAnimals(); if (known[key]) return known[key];
-  const ex = (store.animaisExtra||[]).find(a=>a.key===key); if (ex) return ex.nome;
-  return key;
+function isOculto(key){
+  const oc = store.animaisOcultos || [];
+  return oc.includes(key) || oc.includes(resolveAnimalKey(key));
 }
-function isExtra(key){ return (store.animaisExtra||[]).some(a=>a.key===key); }
+function nomeAnimal(key){
+  const k = resolveAnimalKey(key);
+  const m = animalNomeMap(); if (m[k]) return m[k];
+  const ex = (store.animaisExtra||[]).find(a=>resolveAnimalKey(a.key)===k); if (ex) return ex.nome;
+  return k;
+}
+function isExtra(key){ const k=resolveAnimalKey(key); return (store.animaisExtra||[]).some(a=>resolveAnimalKey(a.key)===k); }
 /* base de animais sem padrinho = lista da planilha + adicionados no painel */
 function semPadrinhoBase(){
   const map = {};
-  SEM_PAD.forEach(a=>{ map[a.animalKey] = { key:a.animalKey, nome:a.animal }; });
-  (store.animaisExtra||[]).forEach(a=>{ map[a.key] = { key:a.key, nome:a.nome }; });
+  SEM_PAD.forEach(a=>{ const k=resolveAnimalKey(a.animalKey); map[k] = { key:k, nome:nomeAnimal(k) }; });
+  (store.animaisExtra||[]).forEach(a=>{ const k=resolveAnimalKey(a.key); map[k] = { key:k, nome:nomeAnimal(k) }; });
   return Object.values(map);
 }
 /* animais tirados do abrigo (fora do abrigo) */
@@ -355,7 +495,8 @@ function animaisRemovidos(){
 
 /* Animais cadastrados ainda sem padrinho (lista manual), excluindo os que já têm e os que saíram do abrigo */
 function semPadrinhoAnimais(){
-  const comPad = new Set(activeRegs().filter(r=>r.animalDefinido).map(r=>r.animalKey));
+  const comPad = new Set();
+  activeRegs().forEach(r => parcelasAtivasDe(r).forEach(p => { if (p.definido) comPad.add(p.animalKey); }));
   return semPadrinhoBase()
     .filter(a=>!comPad.has(a.key) && !isOculto(a.key))
     .map(a=>({
@@ -368,19 +509,20 @@ function renderDashboard() {
   const ym = ymOf(viewMonth);
   const ativos = activeRegs();
   const comValor = ativos.filter(r => r.valor != null);
-  const estimada = comValor.reduce((s,r)=>s+r.valor, 0);
+  const estimada = comValor.reduce((s,r)=>s+valorAtivoDe(r), 0);
   const padrinhos = new Set(ativos.map(r=>r.padrinhoKey)).size;
-  const animais = new Set(ativos.filter(r=>r.animalDefinido).map(r=>r.animalKey)).size;
+  const animais = aggAnimais(ativos).filter(a=>a.definido).length;
   const media = comValor.length ? estimada/comValor.length : 0;
   const comCad = ativos.filter(r=>r.cadastro);
   const avgMeses = comCad.length ? Math.round(comCad.reduce((s,r)=>s+(mesesDesde(r.cadastro)||0),0)/comCad.length) : null;
 
   let recebido=0, previsto=0, pendente=0, atrasado=0, nRec=0, nAtr=0;
   comValor.forEach(r => {
-    previsto += r.valor;
+    const v = valorAtivoDe(r);
+    previsto += v;
     const st = statusOf(r, ym);
-    if (st==="Recebido"){ recebido += r.valor; nRec++; }
-    else if (st==="Atrasado"){ atrasado += r.valor; nAtr++; }
+    if (st==="Recebido"){ recebido += v; nRec++; }
+    else if (st==="Atrasado"){ atrasado += v; nAtr++; }
   });
   pendente = previsto - recebido;
 
@@ -575,17 +717,25 @@ function showDiaModal(d, ym) {
    ANIMAIS
    ============================================================ */
 function aggAnimais(regs) {
+  const nomeMap = animalNomeMap();
   const map = {};
   regs.forEach(r => {
-    const k = r.animalDefinido ? r.animalKey : "__sem_animal__";
-    const a = map[k] || (map[k] = { key:k, nome: r.animalDefinido? r.animal : "⚠ s/ animal",
-      definido: r.animalDefinido, padrinhos:0, total:0, forma:{}, regs:[] });
-    a.padrinhos++; a.total += (r.valor||0);
-    a.forma[r.forma] = (a.forma[r.forma]||0)+(r.valor||0);
-    a.regs.push(r);
-    if (r.animalDefinido && r.animal.length > a.nome.length && a.nome==="⚠ s/ animal") a.nome=r.animal;
+    parcelasAtivasDe(r).forEach(p => {
+      const k = p.animalKey;
+      const definido = k !== "__sem_animal__";
+      const a = map[k] || (map[k] = {
+        key:k, nome: definido ? (nomeMap[k] || p.nome || k) : "⚠ s/ animal",
+        definido, padrinhos:0, total:0, forma:{}, regs:[], _pads:new Set(),
+      });
+      a.total += (p.valor||0);
+      a.forma[p.forma] = (a.forma[p.forma]||0) + (p.valor||0);
+      a._pads.add(p.padrinhoKey);
+      if (!a.regs.includes(p.reg)) a.regs.push(p.reg);
+    });
   });
-  return Object.values(map);
+  const out = Object.values(map);
+  out.forEach(a => { a.padrinhos = a._pads.size; delete a._pads; });
+  return out;
 }
 
 $("#animal-search").addEventListener("input", renderAnimais);
@@ -686,7 +836,7 @@ function salvarNovoAnimal(form){
   const raw = (new FormData(form).get("nome")||"").trim();
   const erro = $("#animal-erro");
   if (!raw) return showErro(erro,"Informe o nome do animal.");
-  const key = animalKeyOf(raw);
+  const key = resolveAnimalKey(animalKeyOf(raw));
   if (!key) return showErro(erro,"Nome inválido.");
   const nome = titleCase(animalBase(raw)) || raw;
   const known = knownAnimals();
@@ -749,8 +899,11 @@ $("#rankings").addEventListener("click", e=>{
 
 function showAnimalModal(key) {
   const ym = ymOf(viewMonth);
-  const regs = activeRegs().filter(r => (r.animalDefinido?r.animalKey:"__sem_animal__")===key);
-  if (!regs.length) {
+  key = resolveAnimalKey(key);
+  // parcelas deste animal (um registro multi-animal entra só com a parte dele)
+  const parcelas = [];
+  activeRegs().forEach(r => parcelasAtivasDe(r).forEach(p => { if (p.animalKey === key) parcelas.push(p); }));
+  if (!parcelas.length) {
     const sp = semPadrinhoAnimais().find(a=>a.key===key);
     if (sp) {
       $("#modal-content").innerHTML = `
@@ -769,14 +922,20 @@ function showAnimalModal(key) {
     }
     return;
   }
-  const a = aggAnimais(regs)[0];
-  const padrLines = regs.sort((x,y)=>(y.valor||0)-(x.valor||0)).map(r=>{
+  const total = parcelas.reduce((s,p)=>s+(p.valor||0),0);
+  const nPad = new Set(parcelas.map(p=>p.padrinhoKey)).size;
+  const forma = {}; parcelas.forEach(p=>{ forma[p.forma]=(forma[p.forma]||0)+(p.valor||0); });
+  const a = { definido:true, nome:nomeAnimal(key), total, padrinhos:nPad, forma };
+  const padrLines = parcelas.sort((x,y)=>(y.valor||0)-(x.valor||0)).map(p=>{
+    const r = p.reg;
     const st = statusOf(r, ym);
     const rev = (r.valorRevisar?`<span class="tag-rev" title="Valor em texto livre: ${esc(r.valorRaw)}">rev</span>`:"");
+    const multi = (recRead(r.id).rateio||[]).length>1
+      ? `<span class="tag-rev" title="Padrinho divide R$ ${money(r.valor)} entre ${recRead(r.id).rateio.length} animais">parte</span>` : "";
     return `<div class="padr-row">
       <div class="padr-info"><strong>${esc(r.padrinho)}</strong>
         <small>dia ${effDia(r)??"—"} · ${esc(r.forma)} · desde ${fmtData(r.cadastro)} (${tempoLabel(r.cadastro)})</small></div>
-      <div style="text-align:right"><div class="rank-val">${money(r.valor)} ${rev}</div>
+      <div style="text-align:right"><div class="rank-val">${money(p.valor)} ${rev}${multi}</div>
         <span class="badge ${st}">${st}</span></div></div>`;
   }).join("");
   const segs = Object.entries(a.forma).map(([k,v])=>
@@ -834,10 +993,23 @@ function aggPadrinhos() {
   Object.values(map).forEach(p => {
     p.semRetorno = padRead(p.key).semRetorno === true;
     p.ativos = p.regs.filter(isAtivo);
+    // vínculos (parcela padrinho->animal) separados em ativos x histórico
+    p.vinc = vinculosDe(p.regs);
     // "sem retorno" = contribuição incerta: não entra na conta (igual inativo)
     const contavel = p.semRetorno ? [] : p.ativos;
-    p.temAtivo = contavel.length > 0;
-    p.totalMes = contavel.reduce((s,r)=>s+(r.valor||0),0);
+    // há apadrinhamento vigente? (parcelas ativas, não só registro ativo)
+    p.temAtivo = !p.semRetorno && p.vinc.ativos.length > 0;
+    // total mensal = soma só das parcelas ainda ativas (contado UMA vez)
+    p.totalMes = contavel.reduce((s,r)=>s+valorAtivoDe(r),0);
+    // animais vinculados (ativos) com a parcela de cada um — divide multi-animal
+    const am = {};
+    contavel.forEach(r => parcelasAtivasDe(r).forEach(pc => {
+      if (!pc.definido) return;
+      const a = am[pc.animalKey] || (am[pc.animalKey] = { key:pc.animalKey, nome:nomeAnimal(pc.animalKey), valor:0 });
+      a.valor += pc.valor||0;
+    }));
+    p.animais = Object.values(am).sort((a,b)=>b.valor-a.valor);
+    p.nAnimais = p.vinc.ativos.length;
   });
   return Object.values(map);
 }
@@ -895,10 +1067,17 @@ function renderAgenda() {
   if (!list.length){ grid.innerHTML = emptyState("Nenhum padrinho encontrado com esse filtro."); return; }
   grid.innerHTML = agendaLayout === "lista" ? agendaListaHTML(list) : list.map(agendaCardHTML).join("");
 
-  grid.querySelectorAll('[data-act="ativo"]').forEach(el => el.addEventListener("change", e=>{
-    const id = Number(e.target.dataset.id);
-    rec(id).ativo = e.target.checked; saveStore();
-    toast(e.target.checked?"Apadrinhamento ativado":"Apadrinhamento inativado"); renderAgenda();
+  grid.querySelectorAll('[data-act="encerrar"]').forEach(el => el.addEventListener("click", e=>{
+    const b = e.currentTarget;
+    openEncerrarModal(Number(b.dataset.id), b.dataset.ak, b.dataset.nome, b.dataset.pad);
+  }));
+  grid.querySelectorAll('[data-act="reabrir"]').forEach(el => el.addEventListener("click", e=>{
+    const b = e.currentTarget;
+    reabrirVinculo(Number(b.dataset.id), b.dataset.ak);
+    toast("Apadrinhamento reativado"); renderAgenda();
+  }));
+  grid.querySelectorAll('[data-act="add-animal"]').forEach(el => el.addEventListener("click", e=>{
+    openAddAnimalModal(e.currentTarget.dataset.key);
   }));
 
   grid.querySelectorAll('[data-act="retorno"]').forEach(el => el.addEventListener("click", e=>{
@@ -918,15 +1097,48 @@ function telsHTML(p){
   }).join("");
 }
 
+/* Uma linha do histórico de apadrinhamentos (vínculo encerrado ou inativado). */
+function histRowHTML(v, padNome){
+  const enc = v.encerrado;
+  const motivo = enc ? (MOTIVO_LABEL[enc.motivo] || "Encerrado") : "Inativado";
+  const icon = enc ? (MOTIVO_ICON[enc.motivo] || "✏️") : "⏸️";
+  const cls = enc ? ("m-" + (enc.motivo || "outro")) : "m-inativo";
+  const periodo = `${fmtData(v.desde)} — ${enc ? fmtData(enc.data) : "—"}`;
+  const obs = (enc && enc.obs) ? `<div class="hist-obs">“${esc(enc.obs)}”</div>` : "";
+  const nPag = pagRecebidos(v.id);
+  const pag = nPag ? ` · <span title="Pagamentos preservados — nada foi apagado">💰 ${nPag} recebimento(s) registrado(s)</span>` : "";
+  return `<div class="hist-row">
+    <div class="hist-line">
+      <span class="hist-nome">🐾 ${esc(v.nome)}</span>
+      <span class="hist-badge ${cls}">${icon} ${motivo}</span>
+      <button class="hist-reabrir" data-act="reabrir" data-id="${v.id}" data-ak="${esc(v.animalKey)}" title="Voltar este animal para os apadrinhamentos ativos">↩ Reativar</button>
+    </div>
+    <div class="hist-meta">${periodo}${v.valor?` · ${money(v.valor)}/mês`:""}${pag}</div>
+    ${obs}
+  </div>`;
+}
+
+/* Bloco "Animais apadrinhados" (ativos + histórico + adicionar) de um padrinho. */
+function padAnimaisHTML(p){
+  const { ativos, historico } = p.vinc;
+  const ativosHTML = ativos.length ? ativos.map(v => `
+    <div class="ag-apad">
+      <span class="ag-apad-info">🐾 ${esc(v.nome)}${v.valor?` · ${money(v.valor)}`:""}</span>
+      <button class="apad-enc" data-act="encerrar" data-id="${v.id}" data-ak="${esc(v.animalKey)}" data-nome="${esc(v.nome)}" data-pad="${esc(p.nome)}" title="Encerrar este apadrinhamento">Encerrar</button>
+    </div>`).join("")
+    : `<p class="ag-empty">Nenhum apadrinhamento ativo.</p>`;
+  const addBtn = `<button class="apad-add" data-act="add-animal" data-key="${esc(p.key)}">➕ Adicionar animal</button>`;
+  const hist = historico.length
+    ? `<details class="ag-hist"><summary>🗂️ Histórico de apadrinhamentos (${historico.length})</summary>
+         <div class="ag-hist-body">${historico.map(v=>histRowHTML(v,p.nome)).join("")}</div></details>`
+    : "";
+  return `<div class="ag-animais-head">🐾 Animais apadrinhados${ativos.length?` · <strong>${ativos.length} ativo(s)</strong>`:""}</div>
+    <div class="ag-animais">${ativosHTML}</div>
+    <div class="ag-add-wrap">${addBtn}</div>
+    ${hist}`;
+}
+
 function agendaCardHTML(p){
-  const apad = p.regs.map(r => {
-    const nome = r.animalDefinido ? esc(r.animal) : "⚠ s/ animal";
-    const on = isAtivo(r);
-    return `<div class="ag-apad${on?"":" off"}">
-      <span class="ag-apad-info">🐾 ${nome} · ${r.valor!=null?money(r.valor):"s/ valor"}</span>
-      <label class="switch switch-xs" title="Apadrinhamento ativo"><input type="checkbox" data-act="ativo" data-id="${r.id}" ${on?"checked":""}><span class="slider"></span></label>
-    </div>`;
-  }).join("");
   const meta = [];
   if (p.nascFmt) meta.push(`🎂 ${esc(p.nascFmt)}`);
   if (p.cpf) meta.push(`🪪 ${esc(p.cpf)}`);
@@ -942,7 +1154,7 @@ function agendaCardHTML(p){
     <div class="ag-desde">Padrinho desde <strong>${fmtData(p.desde)}</strong>${p.desde?` · ${tempoLabel(p.desde)}`:""}</div>
     <div class="ag-contato">${telsHTML(p)}</div>
     ${meta.length?`<div class="ag-meta">${meta.join('<span class="dot">·</span>')}</div>`:""}
-    <div class="ag-animais">${apad}</div>
+    ${padAnimaisHTML(p)}
     <div class="ag-actions">
       <button class="retorno-btn${p.semRetorno?" on":""}" data-act="retorno" data-key="${esc(p.key)}" title="Marcar quando você tentou contato e não teve retorno">
         ${p.semRetorno?"✓ Sem retorno (marcado)":"📵 Marcar sem retorno"}
@@ -953,12 +1165,7 @@ function agendaCardHTML(p){
 
 function agendaListaHTML(list){
   const rows = list.map(p => {
-    const animais = p.regs.map(r => {
-      const nome = r.animalDefinido ? esc(r.animal) : "s/ animal";
-      const on = isAtivo(r);
-      return `<div class="al-apad${on?"":" off"}"><span>🐾 ${nome}</span>
-        <label class="switch switch-xs" title="Apadrinhamento ativo"><input type="checkbox" data-act="ativo" data-id="${r.id}" ${on?"checked":""}><span class="slider"></span></label></div>`;
-    }).join("");
+    const animais = padAnimaisHTML(p);
     const badge = p.semRetorno
       ? `<span class="ag-badge retorno">📵 sem retorno</span>`
       : p.temAtivo
@@ -977,6 +1184,159 @@ function agendaListaHTML(list){
   return `<div class="table-wrap"><table class="table agenda-table">
     <thead><tr><th>Padrinho</th><th>Desde</th><th>Contato</th><th>Nasc.</th><th>CPF</th><th>Apadrinha</th></tr></thead>
     <tbody>${rows}</tbody></table></div>`;
+}
+
+/* ---- Modal: encerrar apadrinhamento (pede o motivo) ---- */
+function openEncerrarModal(id, ak, nome, padNome){
+  $("#modal-content").innerHTML = `
+    <div class="modal-head"><h2>🔚 Encerrar apadrinhamento</h2><button class="icon-btn" id="modal-close">✕</button></div>
+    <div class="modal-body">
+      <p class="muted" style="margin:-4px 0 14px">Encerrar o apadrinhamento de <strong>${esc(nome)}</strong> por <strong>${esc(padNome)}</strong>. O vínculo vai para o <strong>histórico</strong> e os pagamentos já registrados são preservados.</p>
+      <form id="form-enc" class="form">
+        <div class="enc-motivos">
+          <label class="enc-opt"><input type="radio" name="motivo" value="adotado" checked> <span>🏡 Animal adotado</span></label>
+          <label class="enc-opt"><input type="radio" name="motivo" value="faleceu"> <span>🕊️ Animal faleceu</span></label>
+          <label class="enc-opt"><input type="radio" name="motivo" value="saiu"> <span>🚪 Animal saiu do abrigo</span></label>
+          <label class="enc-opt"><input type="radio" name="motivo" value="outro"> <span>✏️ Outro motivo</span></label>
+        </div>
+        <label id="enc-obs-wrap" class="hidden">Observação
+          <textarea class="input" name="obs" rows="2" placeholder="Descreva o motivo do encerramento" autocomplete="off"></textarea></label>
+        <p class="enc-aviso">ℹ️ Isso <strong>não</strong> altera a situação do animal no cadastro do abrigo — encerra apenas este vínculo. Para tirar o animal do abrigo, use a aba <strong>Animais</strong>.</p>
+        <div id="enc-erro" class="form-erro hidden"></div>
+        <div class="form-actions">
+          <button type="button" class="btn" id="enc-cancel">Cancelar</button>
+          <button type="submit" class="btn btn-danger">Encerrar apadrinhamento</button>
+        </div>
+      </form>
+    </div>`;
+  $("#modal-backdrop").classList.remove("hidden");
+  $("#modal-close").addEventListener("click", closeModal);
+  $("#enc-cancel").addEventListener("click", closeModal);
+  const obsWrap = $("#enc-obs-wrap");
+  $$('#form-enc input[name="motivo"]').forEach(r => r.addEventListener("change", ()=>{
+    obsWrap.classList.toggle("hidden", r.value !== "outro" || !r.checked);
+    if (!obsWrap.classList.contains("hidden")) obsWrap.querySelector("textarea").focus();
+  }));
+  $("#form-enc").addEventListener("submit", e=>{
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const motivo = fd.get("motivo");
+    const obs = (fd.get("obs")||"").trim();
+    if (motivo === "outro" && !obs) return showErro($("#enc-erro"), "Descreva o motivo em “Observação”.");
+    encerrarVinculo(id, ak, motivo, obs);
+    closeModal();
+    toast(`Apadrinhamento de ${nome} encerrado · ${MOTIVO_LABEL[motivo]}`);
+    renderAgenda();
+  });
+}
+
+/* ---- Modal: adicionar animal(is) a um padrinho ---- */
+function openAddAnimalModal(padKey){
+  const p = aggPadrinhos().find(x => x.key === padKey);
+  if (!p) return;
+  const ativosSet = new Set(p.vinc.ativos.map(v => v.animalKey));
+  const histSet   = new Set(p.vinc.historico.map(v => v.animalKey));
+  const known = Object.entries(knownAnimals())
+    .map(([key,nome]) => ({ key: resolveAnimalKey(key), nome }))
+    .filter(a => !ativosSet.has(a.key) && !isOculto(a.key))
+    .reduce((acc,a)=>{ if(!acc.some(x=>x.key===a.key)) acc.push(a); return acc; }, [])
+    .sort((a,b)=>a.nome.localeCompare(b.nome));
+  const listHTML = known.length ? known.map(a=>`
+    <label class="aa-item" data-nome="${esc(a.nome.toLowerCase())}">
+      <input type="checkbox" value="${esc(a.key)}">
+      <span>${esc(a.nome)}${histSet.has(a.key)?' <span class="aa-hist">já apadrinhou antes</span>':''}</span>
+    </label>`).join("")
+    : `<p class="muted" style="padding:6px 2px">Nenhum animal cadastrado disponível. Use o campo abaixo para adicionar um novo.</p>`;
+  $("#modal-content").innerHTML = `
+    <div class="modal-head"><h2>➕ Adicionar animal</h2><button class="icon-btn" id="modal-close">✕</button></div>
+    <div class="modal-body">
+      <p class="muted" style="margin:-4px 0 14px">Vincular novos animais a <strong>${esc(p.nome)}</strong>. Marque abaixo os animais já cadastrados e/ou informe um novo. O valor vale para cada animal adicionado (ajustável depois no Financeiro).</p>
+      <form id="form-add" class="form">
+        <label>Animais cadastrados
+          <input class="input input-sm" id="aa-search" placeholder="🔍 filtrar lista..." autocomplete="off"></label>
+        <div class="aa-list" id="aa-list">${listHTML}</div>
+        <label>Adicionar um animal novo (ainda sem cadastro)
+          <input class="input" name="novo" placeholder="Ex.: Boaventura" autocomplete="off"></label>
+        <div class="form-row">
+          <label>Valor por animal (R$) <span class="req">*</span>
+            <input class="input" name="valor" type="number" min="1" step="0.01" required placeholder="50,00"></label>
+          <label>Dia do pagamento
+            <input class="input" name="dia" type="number" min="1" max="31" placeholder="1 a 31"></label>
+        </div>
+        <label>Forma de pagamento
+          <select class="input" name="forma">
+            <option value="PIX/Transferência">PIX / Transferência</option>
+            <option value="Cartão">Cartão de crédito</option>
+          </select></label>
+        <div id="aa-erro" class="form-erro hidden"></div>
+        <div class="form-actions">
+          <button type="button" class="btn" id="aa-cancel">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Adicionar</button>
+        </div>
+      </form>
+    </div>`;
+  $("#modal-backdrop").classList.remove("hidden");
+  $("#modal-close").addEventListener("click", closeModal);
+  $("#aa-cancel").addEventListener("click", closeModal);
+  $("#aa-search").addEventListener("input", e=>{
+    const q = e.target.value.trim().toLowerCase();
+    $$("#aa-list .aa-item").forEach(it => it.classList.toggle("hidden", q && !it.dataset.nome.includes(q)));
+  });
+  $("#form-add").addEventListener("submit", e=>{ e.preventDefault(); salvarAddAnimais(p, e.target); });
+}
+
+function salvarAddAnimais(p, form){
+  const fd = new FormData(form);
+  const erro = $("#aa-erro");
+  const valor = parseFloat(String(fd.get("valor")).replace(",","."));
+  if (!(valor>0)) return showErro(erro, "Informe um valor válido.");
+  const diaRaw = (fd.get("dia")||"").trim();
+  const dia = diaRaw ? Math.max(1, Math.min(31, parseInt(diaRaw,10))) : null;
+  const forma = fd.get("forma") || "PIX/Transferência";
+
+  const alvos = []; const seen = new Set();
+  $$('#aa-list input:checked').forEach(i => {
+    const k = resolveAnimalKey(i.value);
+    if (k && !seen.has(k)) { seen.add(k); alvos.push({ key:k, nome: nomeAnimal(k) }); }
+  });
+  const novoRaw = (fd.get("novo")||"").trim();
+  if (novoRaw) {
+    const nk = resolveAnimalKey(animalKeyOf(novoRaw));
+    if (nk && !seen.has(nk)) {
+      const known = knownAnimals();
+      seen.add(nk);
+      alvos.push({ key:nk, nome: known[nk] || titleCase(animalBase(novoRaw)) || novoRaw });
+    }
+  }
+  if (!alvos.length) return showErro(erro, "Selecione na lista ou informe ao menos um animal.");
+
+  const ativosSet = new Set(p.vinc.ativos.map(v => v.animalKey));
+  const tmpl = p.regs[0] || {};
+  let add = 0, dup = 0;
+  alvos.forEach(a => {
+    if (ativosSet.has(a.key)) { dup++; return; }   // evita vínculo duplicado
+    store.nextId = (store.nextId || 100000) + 1;
+    const reg = {
+      id: store.nextId, padrinho: p.nome, padrinhoKey: p.key,
+      animal: a.nome, animalKey: a.key, animalDefinido: true, multiAnimal: false,
+      valor: Math.round(valor*100)/100, valorRaw: String(valor), valorRevisar: false,
+      dia, diaRaw, diaRevisar: false, forma, formaRaw: forma, banco: "",
+      tel: tmpl.tel || "", telWa: tmpl.telWa || null, telIncerto: !!tmpl.telIncerto,
+      cpf: tmpl.cpf || "", nasc: tmpl.nasc || "", nascFmt: tmpl.nascFmt || "",
+      cadastro: todayISO(), cadastroAno: today.getFullYear(), _novo: true,
+    };
+    store.novos = store.novos || [];
+    store.novos.push(reg);
+    REGS.push(reg);
+    rec(reg.id).ativo = true;
+    add++;
+  });
+  saveStore();
+  closeModal();
+  toast(add
+    ? `${add} animal(is) adicionado(s)${dup?` · ${dup} já era(m) ativo(s)`:""} ✓`
+    : "Nenhum animal novo — já eram apadrinhamentos ativos.");
+  renderAgenda();
 }
 
 /* ============================================================
@@ -999,8 +1359,8 @@ function renderFinanceiro() {
   // resumo
   const ativos = activeRegs().filter(r=>r.valor!=null);
   let prev=0, recv=0, pend=0, atr=0;
-  ativos.forEach(r=>{ prev+=r.valor; const st=statusOf(r,ym);
-    if(st==="Recebido")recv+=r.valor; else if(st==="Atrasado")atr+=r.valor; else pend+=r.valor; });
+  ativos.forEach(r=>{ const v=valorAtivoDe(r); prev+=v; const st=statusOf(r,ym);
+    if(st==="Recebido")recv+=v; else if(st==="Atrasado")atr+=v; else pend+=v; });
   const pct = prev? Math.round(recv/prev*100):0;
   $("#fin-resumo").innerHTML = [
     ["Previsto",money(prev),"k-previsto"],["Recebido",money(recv),"k-recebido"],
@@ -1069,16 +1429,19 @@ function initRelFiltros(){
 
 function renderRelatorios() {
   const fa = $("#rel-animal").value, fy = $("#rel-ano").value;
+  const faKey = fa ? resolveAnimalKey(fa) : null;
   let regs = activeRegs().filter(r=>r.valor!=null);
-  if (fa) regs = regs.filter(r=>(r.animalDefinido?r.animalKey:"__sem_animal__")===fa);
+  if (faKey) regs = regs.filter(r=>regTemAnimal(r, faKey));
   if (fy) regs = regs.filter(r=>String(r.cadastroAno)===fy);
+  // ao filtrar por um animal, considera só a PARCELA daquele animal (divide multi-animal)
+  const valDe = r => faKey ? parcelasDe(r).filter(p=>p.animalKey===faKey).reduce((s,p)=>s+(p.valor||0),0) : (r.valor||0);
 
-  const estimada = regs.reduce((s,r)=>s+r.valor,0);
+  const estimada = regs.reduce((s,r)=>s+valDe(r),0);
   // recebido acumulado (todas as marcações)
   let recTotal=0, recMes=0;
   const evol = {}; // ym -> recebido
-  regs.forEach(r=>{ const o=recRead(r.id);
-    Object.entries(o.pay).forEach(([ym,p])=>{ if(ym>=START_YM && p.status==="Recebido"){ recTotal+=r.valor; evol[ym]=(evol[ym]||0)+r.valor; if(ym===curYM)recMes+=r.valor; } });
+  regs.forEach(r=>{ const o=recRead(r.id); const v=valDe(r);
+    Object.entries(o.pay).forEach(([ym,p])=>{ if(ym>=START_YM && p.status==="Recebido"){ recTotal+=v; evol[ym]=(evol[ym]||0)+v; if(ym===curYM)recMes+=v; } });
   });
   const pctMes = estimada? Math.round(recMes/estimada*100):0;
 
@@ -1100,11 +1463,11 @@ function renderRelatorios() {
     `<p class="muted" style="margin-top:10px">Linha pontilhada = arrecadação estimada (${money(estimada)}). As barras sobem conforme você confirma recebimentos no Financeiro — não há pagamentos fictícios.</p>`;
 
   // formas donut
-  const fmap={}; regs.forEach(r=>fmap[r.forma]=(fmap[r.forma]||0)+r.valor);
+  const fmap={}; regs.forEach(r=>fmap[r.forma]=(fmap[r.forma]||0)+valDe(r));
   $("#rel-formas").innerHTML = donutHTML(Object.entries(fmap).map(([k,v])=>[k,v,FORMA_COLOR[k]||"#999"]), v=>money(v));
 
   // por animal
-  const porA = aggAnimais(regs).filter(a=>a.definido).sort((a,b)=>b.total-a.total).slice(0,15);
+  const porA = aggAnimais(regs).filter(a=>a.definido && (!faKey || a.key===faKey)).sort((a,b)=>b.total-a.total).slice(0,15);
   $("#rel-por-animal").innerHTML = porA.length? barsHTML(porA.map(a=>[a.nome+" ("+a.padrinhos+")", a.total, "#2f8f83"]), v=>money(v)) : emptyState("Sem dados");
 }
 
@@ -1289,7 +1652,7 @@ function salvarNovo(form){
   const known = knownAnimals();
   let animalKey="__sem_animal__", animal="⚠ s/ animal", definido=false;
   if (animalRaw){
-    animalKey = animalKeyOf(animalRaw);
+    animalKey = resolveAnimalKey(animalKeyOf(animalRaw));
     animal = known[animalKey] || titleCase(animalRaw);  // reusa canônico se já existe
     definido = true;
   }
@@ -1323,6 +1686,254 @@ function excluirNovo(id){
 
 $("#btn-novo").addEventListener("click", openNovoModal);
 
+/* ============================================================
+   REVISÃO DE DADOS
+   - Unificação de animais duplicados (admin confirma)
+   - Divisão de registros multi-animal (valor dividido igualmente)
+   Tudo não-destrutivo e reversível (store.aliases / records[id].rateio).
+   ============================================================ */
+
+/* --- unificação de animais --- */
+function mesclarAnimais(dupKey, canonKey, nomeOficial){
+  dupKey = resolveAnimalKey(dupKey); canonKey = resolveAnimalKey(canonKey);
+  if (!dupKey || !canonKey || dupKey === canonKey) return;
+  store.aliases = store.aliases || {};
+  store.aliases[dupKey] = canonKey;
+  // reaponta aliases que já apontavam para o que virou duplicado
+  Object.keys(store.aliases).forEach(k => { if (store.aliases[k] === dupKey) store.aliases[k] = canonKey; });
+  if (nomeOficial){ store.animalNomes = store.animalNomes || {}; store.animalNomes[canonKey] = nomeOficial; }
+  saveStore();
+  toast("Animais unificados ✓");
+  renderRevisao();
+}
+function desfazerMerge(dupKey){
+  if (store.aliases) delete store.aliases[dupKey];
+  saveStore(); toast("Unificação desfeita"); renderRevisao();
+}
+
+/* sugestões por semelhança de nome (não funde nada sozinho) */
+function simScore(a, b){
+  const ta = a.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const tb = b.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  if (!ta.length || !tb.length) return 0;
+  const sa = new Set(ta), sb = new Set(tb);
+  const inter = [...sa].filter(x => sb.has(x)).length;
+  const uni = new Set([...ta, ...tb]).size;
+  const jac = inter / uni;
+  const subset = (inter === sa.size || inter === sb.size) ? 0.35 : 0;
+  return Math.min(1, jac + subset);
+}
+const DUP_IGNORE_KEY = "rev_dup_ignore";
+function dupIgnoreSet(){ try { return new Set(JSON.parse(localStorage.getItem(DUP_IGNORE_KEY)) || []); } catch(e){ return new Set(); } }
+function dupIgnoreAdd(id){ const s = dupIgnoreSet(); s.add(id); localStorage.setItem(DUP_IGNORE_KEY, JSON.stringify([...s])); }
+function pairId(a, b){ return [a, b].sort().join("|"); }
+
+function sugestoesDuplicados(){
+  const nm = animalNomeMap();
+  const ign = dupIgnoreSet();
+  const items = Object.entries(nm).map(([k,n]) => ({ key:k, nome:n, norm:normKey(n) }))
+    .filter(it => !isOculto(it.key));
+  const pairs = [];
+  for (let i=0;i<items.length;i++) for (let j=i+1;j<items.length;j++){
+    const a = items[i], b = items[j];
+    if (mesmoAnimal(a.key, b.key)) continue;
+    if (ign.has(pairId(a.key, b.key))) continue;
+    const s = simScore(a.norm, b.norm);
+    if (s >= 0.5) pairs.push({ a, b, score:s });
+  }
+  return pairs.sort((x,y) => y.score - x.score).slice(0, 40);
+}
+
+/* --- multi-animal --- */
+function multiAnimalRegs(){ return REGS.filter(r => r.multiAnimal); }
+function splitAnimalTokens(raw){
+  return String(raw||"")
+    .replace(/\(.*?\)/g, " ")
+    .split(/\s+e\s+|,|\/|\+|&|\s+dois\s+/i)
+    .map(s => s.trim()).filter(Boolean);
+}
+/* artigos que começam um token ("o russo" -> "russo") */
+const _ART = new Set(["o","a","os","as","um","uma","ao","à"]);
+/* palavras que denunciam texto livre (não é nome de animal) */
+const _STOP = new Set(["pode","ser","por","com","que","minha","meu","vou","oi","ola","qualquer",
+  "aquele","aquela","esse","este","essa","esta","sido","ainda","esteja","tenha","forma","ajudar",
+  "escolhido","escolhidos","escolhida","conheco","gostaria","saber","local","sogra","filhote",
+  "adulto","menor","docil","transporte","animais","animal","vcs","voces","nao","algum","alguma",
+  "preciso","precisa","precisando","aleatoria","aleatorio","aleatoria","direcionada","necessita","cuidados","obrigada","obrigado"]);
+function limpaToken(tok){
+  let w = animalBase(tok).trim().split(/\s+/).filter(Boolean);
+  while (w.length > 1 && _ART.has(normKey(w[0]))) w.shift();
+  return w.join(" ");
+}
+function pareceNome(s){
+  if (!s) return false;
+  if (s.length < 2 || s.length > 22) return false;
+  if (/\d/.test(s)) return false;
+  const w = normKey(s).split(" ");
+  if (w.length > 3) return false;
+  if (w.some(x => _STOP.has(x))) return false;
+  return true;
+}
+/* Reconhece um token como animal: 1º reusa animal já conhecido (canônico);
+   senão, aceita se "parece nome" (cria animal novo, revisável depois). */
+function matchAnimalToken(tok){
+  const nm = animalNomeMap();
+  const k = resolveAnimalKey(animalKeyOf(tok));
+  if (k && nm[k]) return { key:k, nome:nm[k] };
+  const limpo = limpaToken(tok);
+  if (pareceNome(limpo)){
+    const nk = resolveAnimalKey(animalKeyOf(limpo));
+    if (nk) return { key:nk, nome: nm[nk] || titleCase(limpo) };
+  }
+  return null;
+}
+function montarRateio(reg, animais){
+  const val = reg.valor || 0;
+  const per = Math.round((val/animais.length)*100)/100;
+  return animais.map((a,i) => ({
+    animalKey: a.key, nome: a.nome,
+    valor: i < animais.length-1 ? per : Math.round((val - per*(animais.length-1))*100)/100,
+  }));
+}
+function detectarAnimais(reg){
+  const matched = [];
+  splitAnimalTokens(reg.animalRaw).forEach(t => {
+    const m = matchAnimalToken(t);
+    if (m && !matched.some(x => x.key === m.key)) matched.push(m);
+  });
+  return matched;
+}
+function aplicarRateioAuto(id){
+  const r = REGS.find(x => x.id === id); if (!r) return;
+  const matched = detectarAnimais(r);
+  if (matched.length < 2) { toast("Não identifiquei 2 animais conhecidos neste registro."); return; }
+  rec(id).rateio = montarRateio(r, matched);
+  saveStore(); toast("Valor dividido entre "+matched.length+" animais ✓"); renderRevisao();
+}
+function aplicarRateioManual(id, texto){
+  const r = REGS.find(x => x.id === id); if (!r) return;
+  const nomes = String(texto||"").split(",").map(s=>s.trim()).filter(Boolean);
+  if (nomes.length < 1) { toast("Informe ao menos um animal."); return; }
+  const nm = animalNomeMap();
+  const animais = []; const seen = new Set();
+  nomes.forEach(n => {
+    const k = resolveAnimalKey(animalKeyOf(n));
+    if (!k || seen.has(k)) return; seen.add(k);
+    animais.push({ key:k, nome: nm[k] || titleCase(animalBase(n)) || n });
+  });
+  if (!animais.length) { toast("Nomes inválidos."); return; }
+  rec(id).rateio = animais.length === 1
+    ? [{ animalKey:animais[0].key, nome:animais[0].nome, valor: r.valor||0 }]
+    : montarRateio(r, animais);
+  saveStore(); toast("Divisão aplicada ✓"); renderRevisao();
+}
+function desfazerRateio(id){
+  const o = store.records && store.records[id];
+  if (o) delete o.rateio;
+  saveStore(); toast("Divisão desfeita"); renderRevisao();
+}
+function autoSplitTodos(){
+  let changed = 0;
+  multiAnimalRegs().forEach(r => {
+    if ((recRead(r.id).rateio||[]).length) return;
+    const matched = detectarAnimais(r);
+    if (matched.length >= 2) { rec(r.id).rateio = montarRateio(r, matched); changed++; }
+  });
+  if (changed){ saveStore(); toast(changed+" apadrinhamento(s) separados ✓"); }
+  else toast("Nada novo para separar automaticamente.");
+  renderRevisao();
+}
+
+function pendentesRevisao(){
+  const dup = sugestoesDuplicados().length;
+  const multi = multiAnimalRegs().filter(r => !(recRead(r.id).rateio||[]).length).length;
+  return { dup, multi, total: dup + multi };
+}
+function updateRevisaoBadge(){
+  const b = document.getElementById("revisao-badge"); if (!b) return;
+  const n = pendentesRevisao().total;
+  if (n){ b.textContent = n; b.classList.remove("hidden"); } else b.classList.add("hidden");
+}
+
+function renderRevisao(){
+  updateRevisaoBadge();
+  const agg = {};
+  aggAnimais(activeRegs()).forEach(a => { agg[a.key] = a; });
+  const statLabel = k => { const a = agg[k]; return a ? `${a.padrinhos} padr. · ${money(a.total)}` : "sem padrinho"; };
+
+  // 1) duplicados sugeridos
+  const pairs = sugestoesDuplicados();
+  $("#rev-duplicados").innerHTML = pairs.length ? pairs.map((p,i) => `
+    <div class="rev-card" data-pair="${i}">
+      <div class="rev-pair">
+        <div class="rev-opt"><strong>${esc(p.a.nome)}</strong><small>${statLabel(p.a.key)}</small></div>
+        <span class="rev-vs">↔</span>
+        <div class="rev-opt"><strong>${esc(p.b.nome)}</strong><small>${statLabel(p.b.key)}</small></div>
+      </div>
+      <div class="rev-actions">
+        <span class="muted" style="font-size:.8rem">Unir como:</span>
+        <button class="btn btn-sm btn-primary" data-merge="a" data-i="${i}">${esc(p.a.nome)}</button>
+        <button class="btn btn-sm btn-primary" data-merge="b" data-i="${i}">${esc(p.b.nome)}</button>
+        <button class="btn btn-sm btn-ghost" data-ign="${i}">São diferentes</button>
+      </div>
+    </div>`).join("") : emptyState("Nenhuma duplicidade provável encontrada. 👍");
+
+  $$("#rev-duplicados [data-merge]").forEach(btn => btn.addEventListener("click", () => {
+    const p = pairs[+btn.dataset.i];
+    if (btn.dataset.merge === "a") mesclarAnimais(p.b.key, p.a.key, p.a.nome);
+    else mesclarAnimais(p.a.key, p.b.key, p.b.nome);
+  }));
+  $$("#rev-duplicados [data-ign]").forEach(btn => btn.addEventListener("click", () => {
+    const p = pairs[+btn.dataset.ign]; dupIgnoreAdd(pairId(p.a.key, p.b.key)); renderRevisao();
+  }));
+
+  // 2) multi-animal
+  const multi = multiAnimalRegs().sort((a,b) => (recRead(a.id).rateio?1:0) - (recRead(b.id).rateio?1:0));
+  $("#rev-multi").innerHTML = multi.length ? multi.map(r => {
+    const rateio = recRead(r.id).rateio || [];
+    if (rateio.length){
+      const linhas = rateio.map(it => `<span class="rev-chip">${esc(it.nome||nomeAnimal(it.animalKey))} · ${money(it.valor)}</span>`).join("");
+      return `<div class="rev-card done">
+        <div class="rev-multi-top"><strong>${esc(r.padrinho)}</strong> · ${money(r.valor)} <span class="muted">(${esc(r.animalRaw)})</span></div>
+        <div class="rev-split">${linhas}</div>
+        <div class="rev-actions"><button class="btn btn-sm btn-ghost" data-undo="${r.id}">↩ Desfazer divisão</button></div>
+      </div>`;
+    }
+    const detect = detectarAnimais(r);
+    const preview = detect.length>=2
+      ? `<div class="rev-split">${montarRateio(r, detect).map(it=>`<span class="rev-chip">${esc(it.nome)} · ${money(it.valor)}</span>`).join("")}</div>`
+      : `<p class="muted" style="font-size:.82rem;margin:4px 0">Não reconheci 2 animais conhecidos — informe abaixo (texto livre ou "a definir").</p>`;
+    return `<div class="rev-card ${detect.length>=2?'':'warn'}">
+      <div class="rev-multi-top"><strong>${esc(r.padrinho)}</strong> · ${money(r.valor)} <span class="muted">(${esc(r.animalRaw)})</span></div>
+      ${preview}
+      <div class="rev-actions">
+        ${detect.length>=2?`<button class="btn btn-sm btn-primary" data-auto="${r.id}">Aplicar divisão (${detect.length})</button>`:""}
+        <input class="input input-sm rev-manual" data-manual="${r.id}" placeholder="animais, separados por vírgula" value="${esc(detect.map(d=>d.nome).join(", "))}" style="flex:1;min-width:160px">
+        <button class="btn btn-sm" data-manapply="${r.id}">Aplicar</button>
+      </div>
+    </div>`;
+  }).join("") : emptyState("Nenhum registro multi-animal.");
+
+  $$("#rev-multi [data-auto]").forEach(b => b.addEventListener("click", () => aplicarRateioAuto(+b.dataset.auto)));
+  $$("#rev-multi [data-undo]").forEach(b => b.addEventListener("click", () => desfazerRateio(+b.dataset.undo)));
+  $$("#rev-multi [data-manapply]").forEach(b => b.addEventListener("click", () => {
+    const id = +b.dataset.manapply;
+    const inp = $(`#rev-multi [data-manual="${id}"]`);
+    aplicarRateioManual(id, inp ? inp.value : "");
+  }));
+
+  // 3) unificações aplicadas
+  const al = store.aliases || {};
+  const keys = Object.keys(al);
+  $("#rev-aplicadas").innerHTML = keys.length ? keys.map(dup => `
+    <div class="rev-aplicada">
+      <span><strong>${esc(nomeAnimal(dup))}</strong> <span class="muted">foi unido a</span> <strong>${esc(nomeAnimal(al[dup]))}</strong></span>
+      <button class="btn btn-sm btn-ghost" data-undomerge="${esc(dup)}">↩ Desfazer</button>
+    </div>`).join("") : emptyState("Nenhuma unificação aplicada ainda.");
+  $$("#rev-aplicadas [data-undomerge]").forEach(b => b.addEventListener("click", () => desfazerMerge(b.dataset.undomerge)));
+}
+$("#rev-autosplit").addEventListener("click", autoSplitTodos);
+
 /* ---------- Init ---------- */
 const m = DATA.meta || {};
 $("#data-meta").textContent = `${m.totalRegistros||REGS.length} registros`;
@@ -1333,5 +1944,6 @@ initRelFiltros();
   await bootstrapSync();
   mergeNovos();
   renderDashboard();
+  updateRevisaoBadge();
 })();
 })();
