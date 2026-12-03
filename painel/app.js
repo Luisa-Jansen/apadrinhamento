@@ -342,7 +342,7 @@ function renderCalendario() {
       if (!cls && ym===curYM){ const diff=d-today.getDate(); if(diff>=0&&diff<=3) cls="proximo"; }
       return `<div class="cal-pill ${cls}" title="${esc(r.padrinho)} · ${esc(r.animal)} · ${money(r.valor)}">${esc(firstName(r.padrinho))} · ${money(r.valor)}</div>`;
     }).join("");
-    const more = list.length>3 ? `<div class="cal-more">+${list.length-3} mais</div>` : "";
+    const more = list.length>3 ? `<div class="cal-more" data-more="${d}" title="Ver todas as ${list.length} pessoas deste dia">+${list.length-3} mais</div>` : "";
     html += `<div class="cal-cell ${isHoje?"hoje":""}" data-day="${d}">
       <div class="cal-daynum">${d}${list.length?`<span class="cnt">${list.length}</span>`:""}</div>
       <div class="cal-pills">${pills}${more}</div>
@@ -350,6 +350,10 @@ function renderCalendario() {
   }
   $("#cal-grid").innerHTML = html;
   $$("#cal-grid .cal-cell[data-day]").forEach(c => c.addEventListener("click", ()=>showDia(Number(c.dataset.day), ym)));
+  $$("#cal-grid .cal-more").forEach(el => el.addEventListener("click", e=>{
+    e.stopPropagation();
+    showDiaModal(Number(el.dataset.more), ym);
+  }));
 
   // detalhe padrão: hoje ou sem-dia aviso
   if (ym===curYM) showDia(today.getDate(), ym);
@@ -362,16 +366,15 @@ function renderCalendario() {
 }
 function firstName(n){ return String(n).split(" ")[0]; }
 
-function showDia(d, ym) {
+function diaList(d, ym) {
   const { y, m } = parseYM(ym);
-  const ativos = activeRegs();
-  const list = ativos.filter(r => {
+  return activeRegs().filter(r => {
     const dd = effDia(r); if (dd==null) return false;
     return Math.min(dd, daysInMonth(y,m))===d && matchFiltroCal(r, ym, dd);
   });
-  $("#cal-detalhe-titulo").textContent = `Dia ${d} de ${MESES[m]} — ${list.length} pagamento(s) · ${money(list.reduce((s,r)=>s+(r.valor||0),0))}`;
-  if (!list.length){ $("#cal-detalhe").innerHTML = emptyState("Nenhum pagamento previsto neste dia."); return; }
-  $("#cal-detalhe").innerHTML = list.map(r=>{
+}
+function diaRowsHTML(list, ym) {
+  return list.map(r=>{
     const st = statusOf(r, ym);
     return `<div class="padr-row">
       <div class="padr-info"><strong>${esc(r.padrinho)}</strong>
@@ -380,6 +383,28 @@ function showDia(d, ym) {
         <div class="rank-val">${money(r.valor)}</div>
         <span class="badge ${st}">${st}</span></div></div>`;
   }).join("");
+}
+
+function showDia(d, ym) {
+  const { m } = parseYM(ym);
+  const list = diaList(d, ym);
+  $("#cal-detalhe-titulo").textContent = `Dia ${d} de ${MESES[m]} — ${list.length} pagamento(s) · ${money(list.reduce((s,r)=>s+(r.valor||0),0))}`;
+  if (!list.length){ $("#cal-detalhe").innerHTML = emptyState("Nenhum pagamento previsto neste dia."); return; }
+  $("#cal-detalhe").innerHTML = diaRowsHTML(list, ym);
+}
+
+function showDiaModal(d, ym) {
+  const { m } = parseYM(ym);
+  const list = diaList(d, ym);
+  const total = list.reduce((s,r)=>s+(r.valor||0),0);
+  $("#modal-content").innerHTML = `
+    <div class="modal-head"><h2>📅 Dia ${d} de ${MESES[m]}</h2><button class="icon-btn" id="modal-close">✕</button></div>
+    <div class="modal-body">
+      <p class="muted" style="margin:-4px 0 12px">${list.length} pagamento(s) previsto(s) · <strong>${money(total)}</strong></p>
+      ${list.length ? diaRowsHTML(list, ym) : emptyState("Nenhum pagamento previsto neste dia.")}
+    </div>`;
+  $("#modal-backdrop").classList.remove("hidden");
+  $("#modal-close").addEventListener("click", closeModal);
 }
 
 /* ============================================================

@@ -140,7 +140,8 @@ button{font-family:inherit;cursor:pointer}
 .cal-pill.atrasado{border-color:var(--atrasado);background:var(--atrasado-soft)}
 .cal-pill.recebido{border-color:var(--recebido);background:var(--recebido-soft)}
 .cal-pill.proximo{border-color:var(--pendente);background:var(--pendente-soft)}
-.cal-more{font-size:.66rem;color:var(--ink-soft);font-weight:600}
+.cal-more{font-size:.66rem;color:var(--primary);font-weight:700;cursor:pointer;width:max-content;border-radius:5px;padding:1px 4px;margin-left:-4px}
+.cal-more:hover{background:var(--primary-soft);text-decoration:underline}
 .cal-total{margin-top:auto;font-size:.68rem;font-weight:700;color:var(--ink-soft);font-variant-numeric:tabular-nums}
 
 /* ---- Tabelas ---- */
